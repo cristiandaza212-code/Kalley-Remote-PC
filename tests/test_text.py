@@ -22,3 +22,23 @@ class TextTests(unittest.IsolatedAsyncioTestCase):
         self.remote.ready=False
         await self.remote.type_text("Hola123")
         self.remote.tv.send_text.assert_not_called()
+
+
+class ConnectionTests(unittest.IsolatedAsyncioTestCase):
+    def test_active_session(self):
+        remote=Remote.__new__(Remote)
+        tv=Mock()
+        tv._remote_message_protocol.transport.is_closing.return_value=False
+        tv._remote_message_protocol.on_con_lost.done.return_value=False
+        self.assertTrue(remote.session_connected(tv))
+    def test_lost_session(self):
+        remote=Remote.__new__(Remote)
+        tv=Mock()
+        tv._remote_message_protocol.transport.is_closing.return_value=False
+        tv._remote_message_protocol.on_con_lost.done.return_value=True
+        self.assertFalse(remote.session_connected(tv))
+    def test_no_session(self):
+        remote=Remote.__new__(Remote)
+        tv=Mock()
+        tv._remote_message_protocol=None
+        self.assertFalse(remote.session_connected(tv))

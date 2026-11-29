@@ -9,3 +9,6 @@ La primera vinculación requiere que PC y TV estén en la misma red. No se ha ve
 
 ## Teclado TV
 Abre un campo de texto en Google TV, pulsa **Teclado TV** en el PC, escribe o pega el texto y pulsa Enviar texto. Se usa el método IME nativo de Android TV Remote v2 en lugar de convertir letras en teclas físicas. Admite cadenas con letras, números, espacios y caracteres Unicode si el campo y el TV los aceptan. Los números del teclado directo conservan sus comandos originales. No se garantiza que todos los campos o aplicaciones acepten IME; no se eluden restricciones de entrada del televisor. Las pruebas automatizadas verifican las llamadas locales, no la escritura en un televisor físico.
+
+## Comprobación de conexión
+Cada diez segundos se revisa el estado de la sesión remota existente (transporte y pérdida de conexión). La biblioteca recibe los pings del TV. No se envían teclas de prueba ni se abre una conexión adicional mientras la sesión está activa. Si se pierde, se intenta reconectar con un límite de ocho segundos por intento. El tiempo de detección de una caída silenciosa depende también del timeout interno del protocolo. No se solicita un código nuevo a menos que el TV requiera volver a vincularse.

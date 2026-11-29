@@ -36,44 +36,54 @@ class Remote:
    try:f.result()
    except Exception as e:self.ready=False;self.held.clear();self.notify("Error: "+(str(e) or type(e).__name__))
   future.add_done_callback(done)
+ def stop_watch(self):
+  previous=getattr(self,"watch_task",None)
+  if previous and not previous.done():previous.cancel()
+  self.watch_task=None
  async def init(self,host):
   if self.tv is None or host!=self.host:
-   self.ready=False;self.tv=AndroidTVRemote("Kalley Remote PC",str(ROOT/"cert.pem"),str(ROOT/"key.pem"),host,enable_ime=True);self.host=host
+   self.stop_watch()
+   if self.tv:self.tv.disconnect()
+   self.ready=False;self.held.clear()
+   self.tv=AndroidTVRemote("Kalley Remote PC",str(ROOT/"cert.pem"),str(ROOT/"key.pem"),host,enable_ime=True);self.host=host
    await self.tv.async_generate_cert_if_missing()
  async def pair(self,host):
+  self.stop_watch();self.ready=False;self.held.clear()
   await self.init(host);await self.tv.async_start_pairing();self.notify("Escribe el código que aparece en la TV")
  async def finish(self,code):
   await self.tv.async_finish_pairing(code);await self.connect(self.host)
+ def session_connected(self,tv):
+  # Consult the existing remote session, never open a second connection just to probe.
+  protocol=getattr(tv,"_remote_message_protocol",None)
+  transport=getattr(protocol,"transport",None)
+  lost=getattr(protocol,"on_con_lost",None)
+  return bool(protocol is not None and transport is not None and not transport.is_closing() and lost is not None and not lost.done())
  async def connect(self,host):
+  self.stop_watch()
   await self.init(host);self.ready=False;self.held.clear();self.notify("Conectando a "+host)
-  await self.tv.async_connect();self.ready=True;self.notify("Conectado a "+host)
+  tv=self.tv
+  await asyncio.wait_for(tv.async_connect(),timeout=8)
+  self.ready=True;self.notify("Conectado a "+host)
   try:remember(host)
   except OSError:self.notify("Conectado; no se pudo guardar IP")
-  tv=self.tv
-  previous=getattr(self,"watch_task",None)
-  if previous:previous.cancel()
-  async def watch():
-   try:
-    await tv.async_wait_for_disconnect()
-   except asyncio.CancelledError:
-    return
-   except Exception as e:
-    self.notify("Monitor: "+(str(e) or type(e).__name__))
-    return
+  self.watch_task=asyncio.create_task(self.watch_connection(tv,host))
+ async def watch_connection(self,tv,host):
+  while self.tv is tv:
+   await asyncio.sleep(10)
    if self.tv is not tv:return
-   self.ready=False;self.held.clear();self.notify("Conexión perdida")
-   while self.tv is tv and not self.ready:
-    await asyncio.sleep(3)
-    if self.tv is not tv or self.ready:return
-    try:
-     await tv.async_connect()
-    except Exception as e:
-     self.notify("Reconexión: "+(str(e) or type(e).__name__))
-     continue
-    self.ready=True;self.notify("Reconectado a "+host)
-    self.watch_task=asyncio.create_task(watch())
-    return
-  self.watch_task=asyncio.create_task(watch())
+   if self.session_connected(tv):
+    self.ready=True
+    self.notify("Conexión verificada: "+host)
+    continue
+   self.ready=False;self.held.clear();self.notify("Conexión perdida; reconectando...")
+   try:
+    await asyncio.wait_for(tv.async_connect(),timeout=8)
+   except asyncio.CancelledError:raise
+   except Exception as e:
+    self.notify("Reconexión pendiente: "+(str(e) or type(e).__name__))
+    continue
+   if self.tv is not tv:return
+   self.ready=True;self.notify("Reconectado a "+host)
  async def key(self,name,direction="SHORT"):
   if not self.ready:self.notify("Primero conecta la TV");return
   if direction=="START_LONG":
