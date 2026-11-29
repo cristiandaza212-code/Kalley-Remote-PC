@@ -1,2 +1,2 @@
-androidtvremote2>=0.3.0,<1.0
+androidtvremote2==0.3.3
 pyinstaller>=6,<7

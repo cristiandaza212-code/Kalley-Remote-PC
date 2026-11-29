@@ -38,7 +38,7 @@ class Remote:
   future.add_done_callback(done)
  async def init(self,host):
   if self.tv is None or host!=self.host:
-   self.ready=False;self.tv=AndroidTVRemote("Kalley Remote PC",str(ROOT/"cert.pem"),str(ROOT/"key.pem"),host);self.host=host
+   self.ready=False;self.tv=AndroidTVRemote("Kalley Remote PC",str(ROOT/"cert.pem"),str(ROOT/"key.pem"),host,enable_ime=True);self.host=host
    await self.tv.async_generate_cert_if_missing()
  async def pair(self,host):
   await self.init(host);await self.tv.async_start_pairing();self.notify("Escribe el código que aparece en la TV")
@@ -86,16 +86,18 @@ class Remote:
   if direction!="END_LONG":self.notify("Enviado: "+name)
  async def type_text(self,text):
   if not self.ready:self.notify("Primero conecta la TV");return
-  for ch in text:
-   if ch.isascii() and ch.isalpha():key="KEYCODE_"+ch.upper()
-   elif ch.isascii() and ch.isdigit():key="KEYCODE_"+ch
-   elif ch==" ":key="KEYCODE_SPACE"
-   elif ch=="\\b":key="KEYCODE_DEL"
-   else:
-    self.notify("Caracter no compatible: "+ch);continue
-   self.tv.send_key_command(key)
-   await asyncio.sleep(0.06)
-  self.notify("Teclas enviadas; comprueba el texto en la TV")
+  if not text:return
+  # IME: envia el texto completo, sin convertir letras a teclas de control.
+  try:self.tv.send_text(text)
+  except ValueError:
+   self.notify("No se pudo escribir: abre un campo de texto en la TV");return
+  self.notify("Texto enviado; comprueba el campo en la TV")
+ async def type_character(self,ch):
+  if not self.ready:self.notify("Primero conecta la TV");return
+  if ch.isascii() and ch.isdigit():
+   self.tv.send_key_command("KEYCODE_"+ch)
+  else:
+   await self.type_text(ch)
 class App:
  def __init__(self):
   self.root=tk.Tk();self.set_window_icon(self.root);self.root.title("Kalley Remote PC");self.root.geometry("440x680");self.root.configure(bg=BG)
@@ -229,8 +231,7 @@ class App:
   mapping={"Up":"Arriba","Down":"Abajo","Left":"Izquierda","Right":"Derecha","Return":"OK","BackSpace":"Atrás","Home":"Inicio","F10":"Vol -","F11":"Vol +","plus":"Vol +","KP_Add":"Vol +","minus":"Vol -","KP_Subtract":"Vol -"}
   if event.keysym in mapping:self.press(mapping[event.keysym],event.keycode)
   elif event.char=="+":self.press("Vol +",event.keycode)
-  elif event.keysym=="BackSpace":self.remote.run(self.remote.type_text("\\b"))
-  elif event.char and event.char.isascii() and (event.char.isalnum() or event.char==" "):self.remote.run(self.remote.type_text(event.char))
+  elif event.char and event.char.isprintable() and not (event.state & 0x4):self.remote.run(self.remote.type_character(event.char))
  def press(self,name,source):
   job=self.release_jobs.pop(source,None)
   if job:self.root.after_cancel(job)
