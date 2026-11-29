@@ -37,11 +37,30 @@ class Remote:
   await self.init(host);self.ready=False;self.held.clear();self.notify("Conectando a "+host)
   await self.tv.async_connect();self.ready=True;self.notify("Conectado a "+host)
   tv=self.tv
+  previous=getattr(self,"watch_task",None)
+  if previous:previous.cancel()
   async def watch():
-   try:await tv.async_wait_for_disconnect()
-   finally:
-    if self.tv is tv:self.ready=False;self.held.clear();self.notify("Conexión perdida")
-  asyncio.create_task(watch())
+   try:
+    await tv.async_wait_for_disconnect()
+   except asyncio.CancelledError:
+    return
+   except Exception as e:
+    self.notify("Monitor: "+(str(e) or type(e).__name__))
+    return
+   if self.tv is not tv:return
+   self.ready=False;self.held.clear();self.notify("Conexión perdida")
+   while self.tv is tv and not self.ready:
+    await asyncio.sleep(3)
+    if self.tv is not tv or self.ready:return
+    try:
+     await tv.async_connect()
+    except Exception as e:
+     self.notify("Reconexión: "+(str(e) or type(e).__name__))
+     continue
+    self.ready=True;self.notify("Reconectado a "+host)
+    self.watch_task=asyncio.create_task(watch())
+    return
+  self.watch_task=asyncio.create_task(watch())
  async def key(self,name,direction="SHORT"):
   if not self.ready:self.notify("Primero conecta la TV");return
   if direction=="START_LONG":
