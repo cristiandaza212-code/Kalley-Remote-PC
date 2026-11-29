@@ -1,6 +1,6 @@
 import asyncio, ipaddress, json, os, queue, threading, sys, tkinter as tk
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 from androidtvremote2 import AndroidTVRemote
 
 # Identidad de la aplicacion para el icono en la barra de tareas de Windows.
@@ -13,6 +13,17 @@ if sys.platform == "win32":
 
 ROOT=Path(os.getenv("LOCALAPPDATA",str(Path.home())))/"KalleyRemotePC"
 ROOT.mkdir(parents=True,exist_ok=True)
+def remember(host):
+ path=ROOT/"devices.json"
+ try:devices=json.loads(path.read_text())
+ except (OSError,ValueError):devices=[]
+ if not isinstance(devices,list):devices=[]
+ devices=[host]+[h for h in devices if isinstance(h,str) and h!=host]
+ tmp=path.with_suffix(".tmp")
+ tmp.write_text(json.dumps(devices))
+ tmp.replace(path)
+ return devices
+
 BG="#0b0c0b"; PANEL="#252825"; CYAN="#aeb5ae"; PINK="#245c38"
 KEYS={"Arriba":"KEYCODE_DPAD_UP","Abajo":"KEYCODE_DPAD_DOWN","Izquierda":"KEYCODE_DPAD_LEFT","Derecha":"KEYCODE_DPAD_RIGHT","OK":"KEYCODE_DPAD_CENTER","Inicio":"KEYCODE_HOME","Atrás":"KEYCODE_BACK","Vol +":"KEYCODE_VOLUME_UP","Vol -":"KEYCODE_VOLUME_DOWN","Silencio":"KEYCODE_VOLUME_MUTE","Encender":"KEYCODE_POWER","Play/Pausa":"KEYCODE_MEDIA_PLAY_PAUSE","Entradas":"KEYCODE_TV_INPUT","Ajustes":"KEYCODE_SETTINGS"}
 class Remote:
@@ -36,6 +47,8 @@ class Remote:
  async def connect(self,host):
   await self.init(host);self.ready=False;self.held.clear();self.notify("Conectando a "+host)
   await self.tv.async_connect();self.ready=True;self.notify("Conectado a "+host)
+  try:remember(host)
+  except OSError:self.notify("Conectado; no se pudo guardar IP")
   tv=self.tv
   previous=getattr(self,"watch_task",None)
   if previous:previous.cancel()
@@ -137,7 +150,12 @@ class App:
   self.label(win,"CONFIGURAR GOOGLE TV",17,CYAN).pack(pady=(15,10))
   panel=tk.Frame(win,bg=PANEL,padx=12,pady=12);panel.pack(fill="x",padx=15)
   self.label(panel,"IP de Google TV",11).pack(anchor="w")
-  tk.Entry(panel,textvariable=self.ip,font=("Segoe UI",13)).pack(fill="x",pady=5)
+  try:devices=json.loads((ROOT/"devices.json").read_text())
+  except (OSError,ValueError):devices=[]
+  if not isinstance(devices,list):devices=[]
+  self.device_picker=ttk.Combobox(panel,textvariable=self.ip,values=devices,font=("Segoe UI",13))
+  self.device_picker.pack(fill="x",pady=5)
+  self.device_picker.bind("<<ComboboxSelected>>",lambda e:self.connect())
   r=tk.Frame(panel,bg=PANEL);r.pack()
   self.btn(r,"Vincular",self.pair).pack(side="left",padx=5)
   self.btn(r,"Conectar",self.connect).pack(side="left",padx=5)
@@ -197,7 +215,7 @@ class App:
   if text:self.remote.run(self.remote.type_text(text))
   if hasattr(self,"text_entry") and self.text_entry.winfo_exists():self.text_entry.focus_set()
  def keyboard(self,event):
-  if isinstance(event.widget,tk.Entry):return
+  if isinstance(event.widget,(tk.Entry,ttk.Entry,ttk.Combobox)):return
   mapping={"Up":"Arriba","Down":"Abajo","Left":"Izquierda","Right":"Derecha","Return":"OK","BackSpace":"Atrás","Home":"Inicio","F10":"Vol -","F11":"Vol +","plus":"Vol +","KP_Add":"Vol +","minus":"Vol -","KP_Subtract":"Vol -"}
   if event.keysym in mapping:self.press(mapping[event.keysym],event.keycode)
   elif event.char=="+":self.press("Vol +",event.keycode)
