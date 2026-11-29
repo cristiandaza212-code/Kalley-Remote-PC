@@ -17,13 +17,13 @@ BG="#0b0c0b"; PANEL="#252825"; CYAN="#aeb5ae"; PINK="#245c38"
 KEYS={"Arriba":"KEYCODE_DPAD_UP","Abajo":"KEYCODE_DPAD_DOWN","Izquierda":"KEYCODE_DPAD_LEFT","Derecha":"KEYCODE_DPAD_RIGHT","OK":"KEYCODE_DPAD_CENTER","Inicio":"KEYCODE_HOME","Atrás":"KEYCODE_BACK","Vol +":"KEYCODE_VOLUME_UP","Vol -":"KEYCODE_VOLUME_DOWN","Silencio":"KEYCODE_VOLUME_MUTE","Encender":"KEYCODE_POWER","Play/Pausa":"KEYCODE_MEDIA_PLAY_PAUSE","Entradas":"KEYCODE_TV_INPUT","Ajustes":"KEYCODE_SETTINGS"}
 class Remote:
  def __init__(self,notify):
-  self.notify=notify;self.loop=asyncio.new_event_loop();self.tv=None;self.host=None;self.ready=False
+  self.notify=notify;self.loop=asyncio.new_event_loop();self.tv=None;self.host=None;self.ready=False;self.held=set()
   threading.Thread(target=self.loop.run_forever,daemon=True).start()
  def run(self,coro):
   future=asyncio.run_coroutine_threadsafe(coro,self.loop)
   def done(f):
    try:f.result()
-   except Exception as e:self.notify("Error: "+str(e))
+   except Exception as e:self.ready=False;self.held.clear();self.notify("Error: "+(str(e) or type(e).__name__))
   future.add_done_callback(done)
  async def init(self,host):
   if self.tv is None or host!=self.host:
@@ -34,10 +34,24 @@ class Remote:
  async def finish(self,code):
   await self.tv.async_finish_pairing(code);await self.connect(self.host)
  async def connect(self,host):
-  await self.init(host);await self.tv.async_connect();self.ready=True;self.notify("Conectado a "+host)
- async def key(self,name):
+  await self.init(host);self.ready=False;self.held.clear();self.notify("Conectando a "+host)
+  await self.tv.async_connect();self.ready=True;self.notify("Conectado a "+host)
+  tv=self.tv
+  async def watch():
+   try:await tv.async_wait_for_disconnect()
+   finally:
+    if self.tv is tv:self.ready=False;self.held.clear();self.notify("Conexión perdida")
+  asyncio.create_task(watch())
+ async def key(self,name,direction="SHORT"):
   if not self.ready:self.notify("Primero conecta la TV");return
-  self.tv.send_key_command(KEYS[name])
+  if direction=="START_LONG":
+   if name in self.held:return
+   self.held.add(name)
+  elif direction=="END_LONG":
+   if name not in self.held:return
+   self.held.remove(name)
+  self.tv.send_key_command(KEYS[name],direction)
+  if direction!="END_LONG":self.notify("Enviado: "+name)
  async def type_text(self,text):
   if not self.ready:self.notify("Primero conecta la TV");return
   for ch in text:
@@ -56,10 +70,13 @@ class App:
   self.events=queue.Queue();self.remote=Remote(self.events.put)
   try:saved=json.loads((ROOT/"settings.json").read_text())
   except Exception:saved={}
-  self.ip=tk.StringVar(value=saved.get("ip",""));self.code=tk.StringVar();self.status=tk.StringVar(value="Sin conexión")
+  self.ip=tk.StringVar(value=saved.get("ip",""));self.code=tk.StringVar();self.status=tk.StringVar(value="Sin conexión\n ");self.lines=["Sin conexión"];self.down={};self.release_jobs={};self.connection=tk.StringVar(value="✗")
   self.btn(self.root,"Configurar TV",self.show_settings).pack(pady=(0,12))
-  self.label(self.root,"ESTADO",10,PINK).pack(pady=(12,0))
-  tk.Label(self.root,textvariable=self.status,bg=BG,fg=CYAN,wraplength=390).pack(pady=(0,12))
+  header=tk.Frame(self.root,bg=BG);header.pack(fill="x",padx=25,pady=(12,0))
+  self.label(header,"Reporte",10,CYAN).pack(side="left")
+  self.indicator=tk.Label(header,textvariable=self.connection,bg=BG,fg="#ef4444",font=("Segoe UI Symbol",14,"bold"));self.indicator.pack(side="right")
+  self.label(header,"Conexión",10,CYAN).pack(side="right",padx=5)
+  tk.Label(self.root,textvariable=self.status,bg=BG,fg=CYAN,height=2,width=50,anchor="w",justify="left",font=("Segoe UI",10)).pack(pady=(0,12))
   grid=tk.Frame(self.root,bg=BG);grid.pack()
   rows=[["Encender","Inicio","Atrás"],["","Arriba",""],["Izquierda","OK","Derecha"],["","Abajo",""],["Vol -","Silencio","Vol +"],["","Play/Pausa",""],["","Entradas","Ajustes"]]
   for i,row in enumerate(rows):
@@ -68,7 +85,7 @@ class App:
   self.btn(self.root,"Teclado TV",self.show_keyboard).pack(pady=(12,3))
   self.text_to_send=tk.StringVar()
   self.label(self.root,"Flechas / Enter / Backspace / Home / + y -",9).pack(pady=12)
-  self.root.bind("<KeyPress>",self.keyboard);self.root.after(100,self.poll)
+  self.root.bind("<KeyPress>",self.keyboard);self.root.bind("<KeyRelease>",self.keyboard_release);self.root.bind("<FocusOut>",self.focus_lost);self.root.after(30,self.poll)
   if self.ip.get().strip():
    self.status.set("Conectando automáticamente...")
    self.root.after(350,self.auto_connect)
@@ -137,7 +154,10 @@ class App:
   paint()
   canvas.bind("<Enter>",lambda e:paint(True))
   canvas.bind("<Leave>",lambda e:paint(False))
-  canvas.bind("<Button-1>",lambda e:command())
+  if name in KEYS:
+   canvas.bind("<Button-1>",lambda e:(canvas.focus_set(),self.press(name,"mouse:"+name)))
+   canvas.bind("<ButtonRelease-1>",lambda e:self.release("mouse:"+name))
+  else:canvas.bind("<Button-1>",lambda e:command())
   return canvas
  def host(self):
   try:
@@ -160,12 +180,39 @@ class App:
  def keyboard(self,event):
   if isinstance(event.widget,tk.Entry):return
   mapping={"Up":"Arriba","Down":"Abajo","Left":"Izquierda","Right":"Derecha","Return":"OK","BackSpace":"Atrás","Home":"Inicio","F10":"Vol -","F11":"Vol +","plus":"Vol +","KP_Add":"Vol +","minus":"Vol -","KP_Subtract":"Vol -"}
-  if event.keysym in mapping:self.remote.run(self.remote.key(mapping[event.keysym]))
-  elif event.char=="+":self.remote.run(self.remote.key("Vol +"))
+  if event.keysym in mapping:self.press(mapping[event.keysym],event.keycode)
+  elif event.char=="+":self.press("Vol +",event.keycode)
   elif event.keysym=="BackSpace":self.remote.run(self.remote.type_text("\\b"))
   elif event.char and event.char.isascii() and (event.char.isalnum() or event.char==" "):self.remote.run(self.remote.type_text(event.char))
+ def press(self,name,source):
+  job=self.release_jobs.pop(source,None)
+  if job:self.root.after_cancel(job)
+  if source in self.down:return
+  self.down[source]=name
+  self.remote.run(self.remote.key(name,"START_LONG"))
+ def release(self,source):
+  self.release_jobs.pop(source,None)
+  name=self.down.pop(source,None)
+  if name and name not in self.down.values():self.remote.run(self.remote.key(name,"END_LONG"))
+ def keyboard_release(self,event):
+  if event.keycode in self.down and event.keycode not in self.release_jobs:
+   self.release_jobs[event.keycode]=self.root.after(20,lambda:self.release(event.keycode))
+ def focus_lost(self,event):
+  self.root.after_idle(self.release_if_unfocused)
+ def release_if_unfocused(self):
+  if self.root.focus_get() is None:
+   for source in list(self.down):
+    job=self.release_jobs.pop(source,None)
+    if job:self.root.after_cancel(job)
+    self.release(source)
  def poll(self):
-  while not self.events.empty():self.status.set(self.events.get_nowait())
-  self.root.after(100,self.poll)
+  while not self.events.empty():
+   msg=" ".join(str(self.events.get_nowait()).split())
+   self.lines=(self.lines+[msg[:65]])[-2:]
+   self.status.set("\n".join(self.lines))
+  ready=self.remote.ready
+  self.connection.set("✓" if ready else "✗")
+  self.indicator.configure(fg="#22c55e" if ready else "#ef4444")
+  self.root.after(30,self.poll)
 if __name__=="__main__":
  App().root.mainloop()
