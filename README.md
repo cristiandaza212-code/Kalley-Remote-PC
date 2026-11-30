@@ -12,3 +12,6 @@ Abre un campo de texto en Google TV, pulsa **Teclado TV** en el PC, escribe o pe
 
 ## Comprobación de conexión
 Cada diez segundos se revisa el estado de la sesión remota existente (transporte y pérdida de conexión). La biblioteca recibe los pings del TV. No se envían teclas de prueba ni se abre una conexión adicional mientras la sesión está activa. Si se pierde, se intenta reconectar con un límite de ocho segundos por intento. El tiempo de detección de una caída silenciosa depende también del timeout interno del protocolo. No se solicita un código nuevo a menos que el TV requiera volver a vincularse.
+
+## Diseño panorámico
+Control circular con flechas y OK, paneles de conexión, dispositivo y volumen, y fondo personalizable recordado localmente. La ventana es redimensionable. No hay barra de escritura; se mantiene el teclado directo. El fondo no se distribuye en el ejecutable; selecciona tu imagen en Cambiar fondo. No se muestra un porcentaje de volumen simulado.

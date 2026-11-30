@@ -2,7 +2,7 @@ import asyncio, ipaddress, json, os, queue, threading, sys, tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk, filedialog
 from PIL import Image, ImageTk, ImageOps, ImageEnhance
-import shutil
+import math
 from androidtvremote2 import AndroidTVRemote
 
 # Identidad de la aplicacion para el icono en la barra de tareas de Windows.
@@ -117,28 +117,18 @@ class App:
   try:saved=json.loads((ROOT/"settings.json").read_text())
   except Exception:saved={}
   self.ip=tk.StringVar(value=saved.get("ip",""));self.code=tk.StringVar();self.status=tk.StringVar(value="Sin conexión\n ");self.lines=["Sin conexión"];self.down={};self.release_jobs={};self.connection=tk.StringVar(value="✗")
-  self.root.geometry("900x560");self.root.minsize(740,480)
+  sw=self.root.winfo_screenwidth();sh=self.root.winfo_screenheight()
+  self.root.geometry(f"{min(1120,sw-70)}x{min(650,sh-100)}");self.root.minsize(800,480)
   self.root.attributes("-fullscreen",False)
   self.stage=tk.Canvas(self.root,bg=BG,highlightthickness=0);self.stage.pack(fill="both",expand=True)
-  self.wallpaper=ROOT/"wallpaper.jpg";self.wall_image=None
-  self.stage.bind("<Configure>",self.layout)
-  self.header=tk.Frame(self.stage,bg=BG)
-  self.label(self.header,"Kalley Remote PC",19,CYAN).pack(side="left",padx=10)
-  self.btn(self.header,"Configurar TV",self.show_settings).pack(side="right",padx=4)
-  self.btn(self.header,"Cambiar fondo",self.choose_wallpaper).pack(side="right",padx=4)
-  self.report=tk.Frame(self.stage,bg=BG,padx=10,pady=8)
-  self.indicator=tk.Label(self.report,textvariable=self.connection,bg=BG,fg="#ef4444",font=("Segoe UI Symbol",14,"bold"));self.indicator.pack(side="left")
-  tk.Label(self.report,textvariable=self.status,bg=BG,fg=CYAN,justify="left",font=("Segoe UI",10),wraplength=200).pack(side="left",padx=6)
-  self.grid=tk.Frame(self.stage,bg=BG)
-  rows=[["Encender","Inicio","Atrás"],["","Arriba",""],["Izquierda","OK","Derecha"],["","Abajo",""],["Vol -","Silencio","Vol +"],["Play/Pausa","Entradas","Ajustes"]]
-  for i,row in enumerate(rows):
-   for j,name in enumerate(row):
-    if name:self.btn(self.grid,name,lambda n=name:self.remote.run(self.remote.key(n))).grid(row=i,column=j,padx=4,pady=4)
-  self.hint=self.label(self.stage,"Flechas · Enter · Backspace · Home · + / −",10,CYAN)
-  self.header_id=self.stage.create_window(0,0,window=self.header,anchor="nw")
-  self.report_id=self.stage.create_window(0,0,window=self.report,anchor="nw")
-  self.grid_id=self.stage.create_window(0,0,window=self.grid,anchor="s")
-  self.hint_id=self.stage.create_window(0,0,window=self.hint,anchor="s")
+  self.wallpaper=ROOT/"wallpaper.jpg";self.wall_image=None;self.resize_job=None;self.mouse_key=None
+  self.stage.bind("<Configure>",self.schedule_layout)
+  self.actions={}
+  self.stage.bind("<ButtonPress-1>",self.canvas_press)
+  self.stage.bind("<ButtonRelease-1>",self.canvas_release)
+  self.stage.bind("<Motion>",self.canvas_hover)
+  self.stage.bind("<Leave>",lambda e:self.stage.configure(cursor=""))
+  self.root.after_idle(self.layout)
   self.root.bind("<KeyPress>",self.keyboard);self.root.bind("<KeyRelease>",self.keyboard_release);self.root.bind("<FocusOut>",self.focus_lost);self.root.after(30,self.poll)
   if self.ip.get().strip():
    self.status.set("Conectando automáticamente...")
@@ -151,23 +141,119 @@ class App:
     im.convert("RGB").save(self.wallpaper,quality=92)
    self.layout()
   except (OSError,ValueError):messagebox.showerror("Fondo","No se pudo abrir la imagen.")
+ def schedule_layout(self,event=None):
+  if self.resize_job:self.root.after_cancel(self.resize_job)
+  self.resize_job=self.root.after(45,self.layout)
  def layout(self,event=None):
+  self.resize_job=None
   w=self.stage.winfo_width();h=self.stage.winfo_height()
   if w<2 or h<2:return
-  self.stage.delete("wall")
+  c=self.stage;c.delete("all")
+  self.scale=min(w/1200,h/700);self.ox=(w-1200*self.scale)/2;self.oy=(h-700*self.scale)/2
   if self.wallpaper.is_file():
    try:
     with Image.open(self.wallpaper) as im:
      pic=ImageOps.fit(im.convert("RGB"),(w,h))
-     pic=ImageEnhance.Brightness(pic).enhance(.78)
-    self.wall_image=ImageTk.PhotoImage(pic)
-    self.stage.create_image(0,0,image=self.wall_image,anchor="nw",tags="wall")
-    self.stage.tag_lower("wall")
-   except OSError:pass
-  self.stage.coords(self.header_id,12,12);self.stage.itemconfigure(self.header_id,width=w-24)
-  self.stage.coords(self.report_id,12,75)
-  self.stage.coords(self.grid_id,w/2,h-42)
-  self.stage.coords(self.hint_id,w/2,h-8)
+     pic=ImageEnhance.Brightness(pic).enhance(.61)
+    self.wall_image=ImageTk.PhotoImage(pic);c.create_image(0,0,image=self.wall_image,anchor="nw")
+   except (OSError,ValueError):pass
+  def pos(x,y):return self.ox+x*self.scale,self.oy+y*self.scale
+  self.pos=pos
+  def xy(x,y,x2,y2):return (*pos(x,y),*pos(x2,y2))
+  self.xy=xy
+  def text(x,y,value,size=15,color="#e9edf4",anchor="w",bold=False,tag=()):
+   c.create_text(*pos(x,y),text=value,fill=color,anchor=anchor,font=("Segoe UI",max(8,round(size*self.scale)),"bold" if bold else "normal"),tags=tag)
+  self.draw_text=text
+  def line(points,color="#47505d",width=1,tag=()):
+   c.create_line(*[v for x,y in points for v in pos(x,y)],fill=color,width=max(1,round(width*self.scale)),tags=tag)
+  self.draw_line=line
+  def rect(x,y,x2,y2,fill="#191c23",outline="#59616f",r=13,tag=()):
+   pts=[(x+r,y),(x2-r,y),(x2,y),(x2,y+r),(x2,y2-r),(x2,y2),(x2-r,y2),(x+r,y2),(x,y2),(x,y2-r),(x,y+r),(x,y)]
+   c.create_polygon(*[v for px,py in pts for v in pos(px,py)],smooth=True,splinesteps=24,fill=fill,outline=outline,width=max(1,self.scale),tags=tag)
+  self.draw_rect=rect
+  self.actions={};self.hitboxes=[]
+  def button(x,y,x2,y2,label,action=None,key=None,accent=False):
+   tag="action"+str(len(self.actions));self.actions[tag]=(action,key)
+   self.hitboxes.append((x,y,x2,y2,tag))
+   rect(x,y,x2,y2,"#29333c" if accent else "#22252e","#8be8f0" if accent else "#656978",12,tag)
+   text((x+x2)/2,(y+y2)/2,label,15 if len(label)>4 else 21,"#f5f6fb","center",True,tag)
+  # Header with decorative circuit lines, like the reference.
+  rect(18,16,1182,100,"#181a21","#4c4f60",17)
+  text(44,44,"▣",29,"#d8bcf0","w",True);text(100,43,"Kalley Remote PC",29,"#f5f3fb","w",True)
+  text(102,76,"CONTROL REMOTO  /  GOOGLE TV",11,"#bbc0cc")
+  line([(19,90),(54,108),(119,108),(133,116),(270,116)],"#8cdce8",2)
+  line([(800,99),(849,99),(867,84),(890,84)],"#b7a1d3",2)
+  button(912,30,1040,75,"Cambiar fondo",action=self.choose_wallpaper)
+  button(1050,30,1165,75,"Configurar",action=self.show_settings)
+  # Left connection and device panels.
+  rect(22,132,278,220,"#18252b","#7bdce4",15)
+  text(72,154,"Conexión",17,"#f0f4fa",bold=True)
+  self.dot=c.create_oval(*xy(42,149,56,163),fill="#ef7183",outline="",tags="status")
+  self.state_item=c.create_text(*pos(72,187),text="Sin conexión",anchor="w",fill="#a9c3ce",font=("Segoe UI",max(9,round(13*self.scale))),tags="status")
+  rect(22,236,278,390,"#1a1d24","#696d7a",15)
+  text(42,260,"▣  Dispositivo",17,bold=True);line([(42,283),(255,283)])
+  text(42,303,"Google TV",14,"#c3c6d3");text(42,329,"IP",12,"#a0a6b8")
+  self.ip_item=c.create_text(*pos(42,352),text=self.ip.get() or "Sin configurar",anchor="w",fill="#e2e9f6",font=("Segoe UI",max(8,round(13*self.scale))),tags="status")
+  text(42,374,"Revisión cada 10 s",11,"#8bd8df")
+  rect(22,406,278,594,"#1a1d24","#696d7a",15)
+  text(42,430,"Accesos rápidos",16,bold=True)
+  button(42,454,258,490,"Entradas",key="Entradas")
+  button(42,501,258,537,"Ajustes TV",key="Ajustes")
+  button(42,548,258,578,"Play / pausa",key="Play/Pausa")
+  # Main remote: a real circular directional pad, no opaque square behind it.
+  button(354,240,421,300,"⏻",key="Encender")
+  button(433,240,500,300,"⌂",key="Inicio")
+  button(512,240,579,300,"↶",key="Atrás")
+  cx,cy,r=590,444,126
+  for start,key,glyph,tx,ty in [(45,"Arriba","⌃",590,345),(135,"Izquierda","‹",490,444),(225,"Abajo","⌄",590,543),(315,"Derecha","›",690,444)]:
+   tag="action"+str(len(self.actions));self.actions[tag]=(None,key)
+   c.create_arc(*xy(cx-r,cy-r,cx+r,cy+r),start=start,extent=90,style="pieslice",fill="#242831",outline="#737c8b",width=max(1,round(self.scale)),tags=tag)
+   text(tx,ty,glyph,37,"#f3f5fa","center",True,tag)
+  tag="action"+str(len(self.actions));self.actions[tag]=(None,"OK")
+  c.create_oval(*xy(cx-51,cy-51,cx+51,cy+51),fill="#202f38",outline="#8af0f4",width=max(2,round(3*self.scale)),tags=tag)
+  text(cx,cy,"OK",24,"#f5fbff","center",True,tag)
+  button(344,387,451,435,"Menú",key="Ajustes")
+  button(344,451,451,499,"Inicio",key="Inicio")
+  button(729,387,850,435,"Backspace",key="Atrás")
+  button(729,451,850,499,"Enter",key="OK",accent=True)
+  # Right volume panel; only real commands, no invented slider level.
+  rect(882,329,1178,488,"#1a2027","#707a87",15)
+  text(904,355,"Volumen",18,bold=True);line([(905,380),(1155,380)],"#667788")
+  button(903,399,976,453,"−",key="Vol -")
+  button(985,399,1071,453,"Mute",key="Silencio")
+  button(1080,399,1157,453,"+",key="Vol +",accent=True)
+  text(1030,470,"− / + en el teclado",11,"#a9b6c8","center")
+  # Footer only: no text-entry bar.
+  rect(18,632,1182,686,"#181b23","#4f5665",13)
+  text(40,650,"Flechas · Enter · Backspace · Home · + / −",13,"#d3e6eb")
+  self.log_item=c.create_text(*pos(40,670),text="",anchor="w",fill="#a9b4c6",font=("Segoe UI",max(8,round(10*self.scale))))
+  text(1160,658,"GOOGLE TV  /  LAN",12,"#8adce4","e",True)
+  self.refresh_status()
+ def action_at(self,event):
+  for item in reversed(self.stage.find_overlapping(event.x,event.y,event.x,event.y)):
+   for tag in self.stage.gettags(item):
+    if tag in self.actions:return tag
+  return None
+ def canvas_hover(self,event):
+  self.stage.configure(cursor="hand2" if self.action_at(event) else "")
+ def canvas_press(self,event):
+  self.stage.focus_set()
+  tag=self.action_at(event)
+  if not tag:return
+  fn,key=self.actions[tag]
+  if key:
+   self.mouse_key="mouse:"+key;self.press(key,self.mouse_key)
+  elif fn:fn()
+ def canvas_release(self,event):
+  if self.mouse_key:
+   self.release(self.mouse_key);self.mouse_key=None
+ def refresh_status(self):
+  if not hasattr(self,"state_item"):return
+  ready=self.remote.ready
+  self.stage.itemconfigure(self.dot,fill="#70f0d7" if ready else "#ef7183")
+  self.stage.itemconfigure(self.state_item,text="Conectado" if ready else "Sin conexión")
+  self.stage.itemconfigure(self.ip_item,text=self.ip.get() or "Sin configurar")
+  self.stage.itemconfigure(self.log_item,text=self.lines[-1] if self.lines else "")
  def auto_connect(self):
   try:host=str(ipaddress.ip_address(self.ip.get().strip()))
   except ValueError:self.status.set("IP guardada inválida: usa Configurar TV");return
@@ -280,7 +366,7 @@ class App:
    self.status.set("\n".join(self.lines))
   ready=self.remote.ready
   self.connection.set("✓" if ready else "✗")
-  self.indicator.configure(fg="#22c55e" if ready else "#ef4444")
+  self.refresh_status()
   self.root.after(30,self.poll)
 if __name__=="__main__":
  App().root.mainloop()
