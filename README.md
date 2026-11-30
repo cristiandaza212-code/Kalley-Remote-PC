@@ -15,3 +15,6 @@ Cada diez segundos se revisa el estado de la sesión remota existente (transport
 
 ## Diseño panorámico
 Control circular con flechas y OK, paneles de conexión, dispositivo y volumen, y fondo personalizable recordado localmente. La ventana es redimensionable. No hay barra de escritura; se mantiene el teclado directo. El fondo no se distribuye en el ejecutable; selecciona tu imagen en Cambiar fondo. No se muestra un porcentaje de volumen simulado.
+
+## Acabado visual
+Los paneles se dibujan con Pillow usando transparencias, degradados y antialiasing. El fondo permanece local, sin redistribuir la imagen. El control circular detecta cada dirección por geometría; conserva las pulsaciones sostenidas y los atajos originales.

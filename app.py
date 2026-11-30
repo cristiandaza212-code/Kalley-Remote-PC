@@ -3,6 +3,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk, filedialog
 from PIL import Image, ImageTk, ImageOps, ImageEnhance
 import math
+from skin import glass, dial
 from androidtvremote2 import AndroidTVRemote
 
 # Identidad de la aplicacion para el icono en la barra de tareas de Windows.
@@ -127,7 +128,7 @@ class App:
   self.stage.bind("<ButtonPress-1>",self.canvas_press)
   self.stage.bind("<ButtonRelease-1>",self.canvas_release)
   self.stage.bind("<Motion>",self.canvas_hover)
-  self.stage.bind("<Leave>",lambda e:self.stage.configure(cursor=""))
+  self.stage.bind("<Leave>",self.clear_hover)
   self.root.after_idle(self.layout)
   self.root.bind("<KeyPress>",self.keyboard);self.root.bind("<KeyRelease>",self.keyboard_release);self.root.bind("<FocusOut>",self.focus_lost);self.root.after(30,self.poll)
   if self.ip.get().strip():
@@ -148,13 +149,14 @@ class App:
   self.resize_job=None
   w=self.stage.winfo_width();h=self.stage.winfo_height()
   if w<2 or h<2:return
-  c=self.stage;c.delete("all")
+  c=self.stage;c.delete("all");self.skin_images=[];self.hover_tag=None
   self.scale=min(w/1200,h/700);self.ox=(w-1200*self.scale)/2;self.oy=(h-700*self.scale)/2
   if self.wallpaper.is_file():
    try:
     with Image.open(self.wallpaper) as im:
      pic=ImageOps.fit(im.convert("RGB"),(w,h))
-     pic=ImageEnhance.Brightness(pic).enhance(.61)
+     pic=ImageEnhance.Brightness(pic).enhance(.75)
+     pic=ImageEnhance.Color(pic).enhance(.35)
     self.wall_image=ImageTk.PhotoImage(pic);c.create_image(0,0,image=self.wall_image,anchor="nw")
    except (OSError,ValueError):pass
   def pos(x,y):return self.ox+x*self.scale,self.oy+y*self.scale
@@ -162,25 +164,30 @@ class App:
   def xy(x,y,x2,y2):return (*pos(x,y),*pos(x2,y2))
   self.xy=xy
   def text(x,y,value,size=15,color="#e9edf4",anchor="w",bold=False,tag=()):
-   c.create_text(*pos(x,y),text=value,fill=color,anchor=anchor,font=("Segoe UI",max(8,round(size*self.scale)),"bold" if bold else "normal"),tags=tag)
+   c.create_text(*pos(x,y),text=value,fill=color,anchor=anchor,font=("Segoe UI",-max(10,round(size*self.scale)),"bold" if bold else "normal"),tags=tag)
   self.draw_text=text
   def line(points,color="#47505d",width=1,tag=()):
    c.create_line(*[v for x,y in points for v in pos(x,y)],fill=color,width=max(1,round(width*self.scale)),tags=tag)
   self.draw_line=line
+  def picture(im,x,y,tag=()):
+   image=ImageTk.PhotoImage(im);self.skin_images.append(image)
+   return c.create_image(*pos(x,y),anchor="nw",image=image,tags=tag)
   def rect(x,y,x2,y2,fill="#191c23",outline="#59616f",r=13,tag=()):
-   pts=[(x+r,y),(x2-r,y),(x2,y),(x2,y+r),(x2,y2-r),(x2,y2),(x2-r,y2),(x+r,y2),(x,y2),(x,y2-r),(x,y+r),(x,y)]
-   c.create_polygon(*[v for px,py in pts for v in pos(px,py)],smooth=True,splinesteps=24,fill=fill,outline=outline,width=max(1,self.scale),tags=tag)
-  self.draw_rect=rect
-  self.actions={};self.hitboxes=[]
+   accent=outline in ("#8be8f0","#7bdce4")
+   image=glass(max(3,round((x2-x)*self.scale)),max(3,round((y2-y)*self.scale)),max(3,round(r*self.scale)),accent,bool(tag))
+   picture(image,x,y,tag)
+  self.actions={};self.hitboxes=[];self.dial_tags={};self.button_bounds={}
   def button(x,y,x2,y2,label,action=None,key=None,accent=False):
    tag="action"+str(len(self.actions));self.actions[tag]=(action,key)
-   self.hitboxes.append((x,y,x2,y2,tag))
+   self.button_bounds[tag]=(x,y,x2,y2)
    rect(x,y,x2,y2,"#29333c" if accent else "#22252e","#8be8f0" if accent else "#656978",12,tag)
-   text((x+x2)/2,(y+y2)/2,label,15 if len(label)>4 else 21,"#f5f6fb","center",True,tag)
+   text((x+x2)/2,(y+y2)/2,label,16 if len(label)>4 else 23,"#f5f6fb","center",True,tag)
   # Header with decorative circuit lines, like the reference.
   rect(18,16,1182,100,"#181a21","#4c4f60",17)
-  text(44,44,"▣",29,"#d8bcf0","w",True);text(100,43,"Kalley Remote PC",29,"#f5f3fb","w",True)
-  text(102,76,"CONTROL REMOTO  /  GOOGLE TV",11,"#bbc0cc")
+  line([(46,33),(75,33),(83,41),(83,61),(46,61),(38,53),(38,41),(46,33)],"#d8bcf0",3)
+  line([(53,68),(70,68)],"#d8bcf0",3)
+  text(100,43,"Kalley Remote PC",31,"#f5f3fb","w",True)
+  text(102,76,"C O N T R O L   R E M O T O   /   G O O G L E   T V",12,"#bfc5d1")
   line([(19,90),(54,108),(119,108),(133,116),(270,116)],"#8cdce8",2)
   line([(800,99),(849,99),(867,84),(890,84)],"#b7a1d3",2)
   button(912,30,1040,75,"Cambiar fondo",action=self.choose_wallpaper)
@@ -201,41 +208,64 @@ class App:
   button(42,501,258,537,"Ajustes TV",key="Ajustes")
   button(42,548,258,578,"Play / pausa",key="Play/Pausa")
   # Main remote: a real circular directional pad, no opaque square behind it.
-  button(354,240,421,300,"⏻",key="Encender")
+  button(354,240,421,300,"⏻",key="Encender",accent=True)
   button(433,240,500,300,"⌂",key="Inicio")
   button(512,240,579,300,"↶",key="Atrás")
-  cx,cy,r=590,444,126
-  for start,key,glyph,tx,ty in [(45,"Arriba","⌃",590,345),(135,"Izquierda","‹",490,444),(225,"Abajo","⌄",590,543),(315,"Derecha","›",690,444)]:
-   tag="action"+str(len(self.actions));self.actions[tag]=(None,key)
-   c.create_arc(*xy(cx-r,cy-r,cx+r,cy+r),start=start,extent=90,style="pieslice",fill="#242831",outline="#737c8b",width=max(1,round(self.scale)),tags=tag)
-   text(tx,ty,glyph,37,"#f3f5fa","center",True,tag)
-  tag="action"+str(len(self.actions));self.actions[tag]=(None,"OK")
-  c.create_oval(*xy(cx-51,cy-51,cx+51,cy+51),fill="#202f38",outline="#8af0f4",width=max(2,round(3*self.scale)),tags=tag)
-  text(cx,cy,"OK",24,"#f5fbff","center",True,tag)
+  cx,cy,r=590,444,131
+  self.dial_geometry=(cx,cy,r)
+  picture(dial(max(8,round(2*r*self.scale))),cx-r,cy-r,"dial")
+  for key in ("Arriba","Izquierda","Abajo","Derecha","OK"):
+   tag="action"+str(len(self.actions));self.actions[tag]=(None,key);self.dial_tags[key]=tag
+  # Geometric chevrons remain crisp and use no emoji font.
+  for key,pts in [
+      ("Arriba",[(cx-12,cy-93),(cx,cy-105),(cx+12,cy-93)]),
+      ("Izquierda",[(cx-93,cy-12),(cx-105,cy),(cx-93,cy+12)]),
+      ("Abajo",[(cx-12,cy+93),(cx,cy+105),(cx+12,cy+93)]),
+      ("Derecha",[(cx+93,cy-12),(cx+105,cy),(cx+93,cy+12)])]:
+   line(pts,"#f7f9ff",4,self.dial_tags[key])
+  text(cx,cy,"OK",27,"#f5fbff","center",True,self.dial_tags["OK"])
   button(344,387,451,435,"Menú",key="Ajustes")
   button(344,451,451,499,"Inicio",key="Inicio")
   button(729,387,850,435,"Backspace",key="Atrás")
   button(729,451,850,499,"Enter",key="OK",accent=True)
   # Right volume panel; only real commands, no invented slider level.
   rect(882,329,1178,488,"#1a2027","#707a87",15)
-  text(904,355,"Volumen",18,bold=True);line([(905,380),(1155,380)],"#667788")
+  text(904,355,"Volumen",20,bold=True);line([(905,380),(1120,380),(1137,367),(1155,367)],"#6f8c9d")
   button(903,399,976,453,"−",key="Vol -")
   button(985,399,1071,453,"Mute",key="Silencio")
   button(1080,399,1157,453,"+",key="Vol +",accent=True)
-  text(1030,470,"− / + en el teclado",11,"#a9b6c8","center")
+  text(1030,470,"Control directo del televisor",12,"#a9b6c8","center")
   # Footer only: no text-entry bar.
   rect(18,632,1182,686,"#181b23","#4f5665",13)
   text(40,650,"Flechas · Enter · Backspace · Home · + / −",13,"#d3e6eb")
   self.log_item=c.create_text(*pos(40,670),text="",anchor="w",fill="#a9b4c6",font=("Segoe UI",max(8,round(10*self.scale))))
   text(1160,658,"GOOGLE TV  /  LAN",12,"#8adce4","e",True)
+  line([(18,620),(180,620),(202,609),(250,609)],"#a697be",2)
+  line([(953,610),(1084,610),(1100,600),(1182,600)],"#83cad7",2)
   self.refresh_status()
  def action_at(self,event):
-  for item in reversed(self.stage.find_overlapping(event.x,event.y,event.x,event.y)):
-   for tag in self.stage.gettags(item):
-    if tag in self.actions:return tag
+  if not hasattr(self,"dial_geometry"):return None
+  x=(event.x-self.ox)/self.scale;y=(event.y-self.oy)/self.scale
+  cx,cy,r=self.dial_geometry;dx=x-cx;dy=y-cy;dist=math.hypot(dx,dy)
+  if dist<=r:
+   if dist<=r*.41:return self.dial_tags["OK"]
+   if abs(dx)>abs(dy):return self.dial_tags["Derecha" if dx>0 else "Izquierda"]
+   return self.dial_tags["Abajo" if dy>0 else "Arriba"]
+  for tag,(x1,y1,x2,y2) in self.button_bounds.items():
+   if x1<=x<=x2 and y1<=y<=y2:return tag
   return None
  def canvas_hover(self,event):
-  self.stage.configure(cursor="hand2" if self.action_at(event) else "")
+  tag=self.action_at(event);self.stage.configure(cursor="hand2" if tag else "")
+  if tag==self.hover_tag:return
+  self.stage.delete("hover");self.hover_tag=tag
+  if tag in self.button_bounds:
+   x,y,x2,y2=self.button_bounds[tag]
+   self.stage.create_rectangle(*self.xy(x+4,y+4,x2-4,y2-4),outline="#9cf1f6",width=1,tags="hover")
+  elif tag in self.dial_tags.values():
+   cx,cy,r=self.dial_geometry
+   self.stage.create_oval(*self.xy(cx-r+3,cy-r+3,cx+r-3,cy+r-3),outline="#9cf1f6",width=1,tags="hover")
+ def clear_hover(self,event=None):
+  self.stage.delete("hover");self.hover_tag=None;self.stage.configure(cursor="")
  def canvas_press(self,event):
   self.stage.focus_set()
   tag=self.action_at(event)
