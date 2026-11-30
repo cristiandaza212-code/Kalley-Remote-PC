@@ -1,6 +1,8 @@
 import asyncio, ipaddress, json, os, queue, threading, sys, tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import messagebox, ttk, filedialog
+from PIL import Image, ImageTk, ImageOps, ImageEnhance
+import shutil
 from androidtvremote2 import AndroidTVRemote
 
 # Identidad de la aplicacion para el icono en la barra de tareas de Windows.
@@ -24,7 +26,7 @@ def remember(host):
  tmp.replace(path)
  return devices
 
-BG="#0b0c0b"; PANEL="#252825"; CYAN="#aeb5ae"; PINK="#245c38"
+BG="#14151a"; PANEL="#25262d"; CYAN="#bceef1"; PINK="#76828e"
 KEYS={"Arriba":"KEYCODE_DPAD_UP","Abajo":"KEYCODE_DPAD_DOWN","Izquierda":"KEYCODE_DPAD_LEFT","Derecha":"KEYCODE_DPAD_RIGHT","OK":"KEYCODE_DPAD_CENTER","Inicio":"KEYCODE_HOME","Atrás":"KEYCODE_BACK","Vol +":"KEYCODE_VOLUME_UP","Vol -":"KEYCODE_VOLUME_DOWN","Silencio":"KEYCODE_VOLUME_MUTE","Encender":"KEYCODE_POWER","Play/Pausa":"KEYCODE_MEDIA_PLAY_PAUSE","Entradas":"KEYCODE_TV_INPUT","Ajustes":"KEYCODE_SETTINGS"}
 class Remote:
  def __init__(self,notify):
@@ -115,45 +117,57 @@ class App:
   try:saved=json.loads((ROOT/"settings.json").read_text())
   except Exception:saved={}
   self.ip=tk.StringVar(value=saved.get("ip",""));self.code=tk.StringVar();self.status=tk.StringVar(value="Sin conexión\n ");self.lines=["Sin conexión"];self.down={};self.release_jobs={};self.connection=tk.StringVar(value="✗")
-  self.btn(self.root,"Configurar TV",self.show_settings).pack(pady=(0,12))
-  header=tk.Frame(self.root,bg=BG);header.pack(fill="x",padx=25,pady=(12,0))
-  self.label(header,"Reporte",10,CYAN).pack(side="left")
-  self.indicator=tk.Label(header,textvariable=self.connection,bg=BG,fg="#ef4444",font=("Segoe UI Symbol",14,"bold"));self.indicator.pack(side="right")
-  self.label(header,"Conexión",10,CYAN).pack(side="right",padx=5)
-  tk.Label(self.root,textvariable=self.status,bg=BG,fg=CYAN,height=2,width=50,anchor="w",justify="left",font=("Segoe UI",10)).pack(pady=(0,12))
-  grid=tk.Frame(self.root,bg=BG);grid.pack()
-  rows=[["Encender","Inicio","Atrás"],["","Arriba",""],["Izquierda","OK","Derecha"],["","Abajo",""],["Vol -","Silencio","Vol +"],["","Play/Pausa",""],["","Entradas","Ajustes"]]
+  self.root.geometry("900x560");self.root.minsize(740,480)
+  self.root.attributes("-fullscreen",False)
+  self.stage=tk.Canvas(self.root,bg=BG,highlightthickness=0);self.stage.pack(fill="both",expand=True)
+  self.wallpaper=ROOT/"wallpaper.jpg";self.wall_image=None
+  self.stage.bind("<Configure>",self.layout)
+  self.header=tk.Frame(self.stage,bg=BG)
+  self.label(self.header,"Kalley Remote PC",19,CYAN).pack(side="left",padx=10)
+  self.btn(self.header,"Configurar TV",self.show_settings).pack(side="right",padx=4)
+  self.btn(self.header,"Cambiar fondo",self.choose_wallpaper).pack(side="right",padx=4)
+  self.report=tk.Frame(self.stage,bg=BG,padx=10,pady=8)
+  self.indicator=tk.Label(self.report,textvariable=self.connection,bg=BG,fg="#ef4444",font=("Segoe UI Symbol",14,"bold"));self.indicator.pack(side="left")
+  tk.Label(self.report,textvariable=self.status,bg=BG,fg=CYAN,justify="left",font=("Segoe UI",10),wraplength=200).pack(side="left",padx=6)
+  self.grid=tk.Frame(self.stage,bg=BG)
+  rows=[["Encender","Inicio","Atrás"],["","Arriba",""],["Izquierda","OK","Derecha"],["","Abajo",""],["Vol -","Silencio","Vol +"],["Play/Pausa","Entradas","Ajustes"]]
   for i,row in enumerate(rows):
    for j,name in enumerate(row):
-    if name:self.btn(grid,name,lambda n=name:self.remote.run(self.remote.key(n))).grid(row=i,column=j,padx=4,pady=4)
-  self.btn(self.root,"Teclado TV",self.show_keyboard).pack(pady=(12,3))
-  self.text_to_send=tk.StringVar()
-  self.label(self.root,"Flechas / Enter / Backspace / Home / + y -",9).pack(pady=12)
-  cat=tk.Canvas(self.root,width=62,height=54,bg=BG,highlightthickness=0,bd=0)
-  cat.place(relx=0,rely=1,x=10,y=-10,anchor="sw")
-  cat.create_line(44,43,54,39,56,29,50,26,smooth=True,fill="#82b58d",width=2)
-  cat.create_oval(19,26,45,49,fill=PANEL,outline="#82b58d",width=2)
-  cat.create_polygon(10,23,12,6,24,14,36,14,48,6,49,23,44,33,16,33,fill=PANEL,outline="#82b58d",width=2)
-  cat.create_oval(20,21,23,24,fill="#c6e4cb",outline="")
-  cat.create_oval(36,21,39,24,fill="#c6e4cb",outline="")
-  cat.create_line(27,27,30,29,33,27,fill="#c6e4cb",width=1)
-  cat.create_line(16,26,6,24,fill="#82b58d")
-  cat.create_line(43,26,53,24,fill="#82b58d")
+    if name:self.btn(self.grid,name,lambda n=name:self.remote.run(self.remote.key(n))).grid(row=i,column=j,padx=4,pady=4)
+  self.hint=self.label(self.stage,"Flechas · Enter · Backspace · Home · + / −",10,CYAN)
+  self.header_id=self.stage.create_window(0,0,window=self.header,anchor="nw")
+  self.report_id=self.stage.create_window(0,0,window=self.report,anchor="nw")
+  self.grid_id=self.stage.create_window(0,0,window=self.grid,anchor="s")
+  self.hint_id=self.stage.create_window(0,0,window=self.hint,anchor="s")
   self.root.bind("<KeyPress>",self.keyboard);self.root.bind("<KeyRelease>",self.keyboard_release);self.root.bind("<FocusOut>",self.focus_lost);self.root.after(30,self.poll)
   if self.ip.get().strip():
    self.status.set("Conectando automáticamente...")
    self.root.after(350,self.auto_connect)
- def show_keyboard(self):
-  if hasattr(self,"keyboard_window") and self.keyboard_window.winfo_exists():
-   self.keyboard_window.lift();self.keyboard_window.focus_force();return
-  win=tk.Toplevel(self.root);self.set_window_icon(win);self.keyboard_window=win
-  win.title("Teclado de Google TV");win.geometry("440x190");win.configure(bg=BG);win.resizable(False,False)
-  self.label(win,"ESCRIBIR EN GOOGLE TV",16,CYAN).pack(pady=(15,8))
-  self.text_entry=tk.Entry(win,textvariable=self.text_to_send,font=("Segoe UI",13))
-  self.text_entry.pack(fill="x",padx=18,pady=5)
-  self.btn(win,"Enviar texto",self.send_text).pack(pady=7)
-  self.text_entry.bind("<Return>",lambda event:self.send_text())
-  self.text_entry.focus_set()
+ def choose_wallpaper(self):
+  path=filedialog.askopenfilename(parent=self.root,filetypes=[("Imágenes","*.jpg *.jpeg *.png *.webp")])
+  if not path:return
+  try:
+   with Image.open(path) as im:
+    im.convert("RGB").save(self.wallpaper,quality=92)
+   self.layout()
+  except (OSError,ValueError):messagebox.showerror("Fondo","No se pudo abrir la imagen.")
+ def layout(self,event=None):
+  w=self.stage.winfo_width();h=self.stage.winfo_height()
+  if w<2 or h<2:return
+  self.stage.delete("wall")
+  if self.wallpaper.is_file():
+   try:
+    with Image.open(self.wallpaper) as im:
+     pic=ImageOps.fit(im.convert("RGB"),(w,h))
+     pic=ImageEnhance.Brightness(pic).enhance(.78)
+    self.wall_image=ImageTk.PhotoImage(pic)
+    self.stage.create_image(0,0,image=self.wall_image,anchor="nw",tags="wall")
+    self.stage.tag_lower("wall")
+   except OSError:pass
+  self.stage.coords(self.header_id,12,12);self.stage.itemconfigure(self.header_id,width=w-24)
+  self.stage.coords(self.report_id,12,75)
+  self.stage.coords(self.grid_id,w/2,h-42)
+  self.stage.coords(self.hint_id,w/2,h-8)
  def auto_connect(self):
   try:host=str(ipaddress.ip_address(self.ip.get().strip()))
   except ValueError:self.status.set("IP guardada inválida: usa Configurar TV");return
@@ -189,15 +203,15 @@ class App:
  def label(self,parent,value,size=11,color="#f0f8ff"):
   return tk.Label(parent,text=value,bg=parent["bg"],fg=color,font=("Segoe UI",size,"bold"))
  def btn(self,parent,name,command):
-  icons={"Encender":"⏻","Inicio":"⌂","Atrás":"↩","Arriba":"▲","Abajo":"▼","Izquierda":"◀","Derecha":"▶","OK":"●","Vol +":"🔊 +","Vol -":"🔉 −","Silencio":"🔇","Play/Pausa":"⏯","Entradas":"▣","Ajustes":"⚙","Configurar TV":"⛓","Teclado TV":"⌨"}
+  icons={"Encender":"⏻","Inicio":"⌂","Atrás":"↩","Arriba":"▲","Abajo":"▼","Izquierda":"◀","Derecha":"▶","OK":"●","Vol +":"🔊 +","Vol -":"🔉 −","Silencio":"🔇","Play/Pausa":"⏯","Entradas":"▣","Ajustes":"⚙","Configurar TV":"⚙ Configurar","Cambiar fondo":"Cambiar fondo"}
   shown=icons.get(name,name)
   width=64 if name in KEYS else 126;height=38;radius=12
   canvas=tk.Canvas(parent,width=width,height=height,bg=parent["bg"],highlightthickness=0,bd=0,cursor="hand2")
   special=name in ("OK","Vincular","Confirmar")
   def paint(hover=False):
    canvas.delete("all")
-   fill="#344c39" if special or hover else PANEL
-   outline=PINK if not hover else "#398b53"
+   fill="#30464d" if special or hover else PANEL
+   outline=PINK if not hover else "#83dce5"
    r=radius;w=width;h=height
    # Esquinas redondeadas reales con contorno y fondo
    for x,y in ((r,r),(w-r,r),(r,h-r),(w-r,h-r)):
@@ -232,10 +246,6 @@ class App:
   c=self.code.get().strip().upper()
   if len(c)!=6 or not c.isalnum():messagebox.showerror("Código","Introduce los 6 caracteres (letras y números)");return
   self.remote.run(self.remote.finish(c))
- def send_text(self):
-  text=self.text_to_send.get()
-  if text:self.remote.run(self.remote.type_text(text))
-  if hasattr(self,"text_entry") and self.text_entry.winfo_exists():self.text_entry.focus_set()
  def keyboard(self,event):
   if isinstance(event.widget,(tk.Entry,ttk.Entry,ttk.Combobox)):return
   mapping={"Up":"Arriba","Down":"Abajo","Left":"Izquierda","Right":"Derecha","Return":"OK","BackSpace":"Atrás","Home":"Inicio","F10":"Vol -","F11":"Vol +","plus":"Vol +","KP_Add":"Vol +","minus":"Vol -","KP_Subtract":"Vol -"}
