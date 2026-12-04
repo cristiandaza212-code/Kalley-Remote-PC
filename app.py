@@ -1,7 +1,7 @@
 import asyncio, ipaddress, json, os, queue, threading, sys, tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk, filedialog
-from PIL import Image, ImageTk, ImageOps, ImageEnhance
+from PIL import Image, ImageTk, ImageOps, ImageEnhance, ImageFilter, ImageDraw
 import math
 from skin import glass, dial
 from androidtvremote2 import AndroidTVRemote
@@ -27,7 +27,7 @@ def remember(host):
  tmp.replace(path)
  return devices
 
-BG="#14151a"; PANEL="#25262d"; CYAN="#bceef1"; PINK="#76828e"
+BG="#151515"; PANEL="#292929"; CYAN="#eeeeee"; PINK="#888888"
 KEYS={"Arriba":"KEYCODE_DPAD_UP","Abajo":"KEYCODE_DPAD_DOWN","Izquierda":"KEYCODE_DPAD_LEFT","Derecha":"KEYCODE_DPAD_RIGHT","OK":"KEYCODE_DPAD_CENTER","Inicio":"KEYCODE_HOME","Atrás":"KEYCODE_BACK","Vol +":"KEYCODE_VOLUME_UP","Vol -":"KEYCODE_VOLUME_DOWN","Silencio":"KEYCODE_VOLUME_MUTE","Encender":"KEYCODE_POWER","Play/Pausa":"KEYCODE_MEDIA_PLAY_PAUSE","Entradas":"KEYCODE_TV_INPUT","Ajustes":"KEYCODE_SETTINGS"}
 class Remote:
  def __init__(self,notify):
@@ -151,14 +151,16 @@ class App:
   if w<2 or h<2:return
   c=self.stage;c.delete("all");self.skin_images=[];self.hover_tag=None
   self.scale=min(w/1200,h/700);self.ox=(w-1200*self.scale)/2;self.oy=(h-700*self.scale)/2
+  pic=Image.new("RGB",(w,h),BG)
   if self.wallpaper.is_file():
    try:
     with Image.open(self.wallpaper) as im:
      pic=ImageOps.fit(im.convert("RGB"),(w,h))
      pic=ImageEnhance.Brightness(pic).enhance(.75)
-     pic=ImageEnhance.Color(pic).enhance(.35)
+     pic=ImageEnhance.Color(pic).enhance(.15)
     self.wall_image=ImageTk.PhotoImage(pic);c.create_image(0,0,image=self.wall_image,anchor="nw")
    except (OSError,ValueError):pass
+  blurred=pic.filter(ImageFilter.GaussianBlur(12))
   def pos(x,y):return self.ox+x*self.scale,self.oy+y*self.scale
   self.pos=pos
   def xy(x,y,x2,y2):return (*pos(x,y),*pos(x2,y2))
@@ -173,75 +175,40 @@ class App:
    image=ImageTk.PhotoImage(im);self.skin_images.append(image)
    return c.create_image(*pos(x,y),anchor="nw",image=image,tags=tag)
   def rect(x,y,x2,y2,fill="#191c23",outline="#59616f",r=13,tag=()):
-   accent=outline in ("#8be8f0","#7bdce4")
-   image=glass(max(3,round((x2-x)*self.scale)),max(3,round((y2-y)*self.scale)),max(3,round(r*self.scale)),accent,bool(tag))
-   picture(image,x,y,tag)
+   left,top=pos(x,y);right,bottom=pos(x2,y2)
+   patch=blurred.crop((round(left),round(top),round(right),round(bottom))).convert("RGBA")
+   patch=Image.blend(patch,Image.new("RGBA",patch.size,(25,25,25,255)),.38)
+   mask=Image.new("L",patch.size,0)
+   ImageDraw.Draw(mask).rounded_rectangle((0,0,patch.width-1,patch.height-1),radius=max(2,round(r*self.scale)),fill=255)
+   patch.putalpha(mask)
+   ImageDraw.Draw(patch).rounded_rectangle((0,0,patch.width-1,patch.height-1),radius=max(2,round(r*self.scale)),outline=(180,180,180,160),width=1)
+   picture(patch,x,y,tag)
   self.actions={};self.hitboxes=[];self.dial_tags={};self.button_bounds={}
   def button(x,y,x2,y2,label,action=None,key=None,accent=False):
    tag="action"+str(len(self.actions));self.actions[tag]=(action,key)
    self.button_bounds[tag]=(x,y,x2,y2)
    rect(x,y,x2,y2,"#29333c" if accent else "#22252e","#8be8f0" if accent else "#656978",12,tag)
    text((x+x2)/2,(y+y2)/2,label,16 if len(label)>4 else 23,"#f5f6fb","center",True,tag)
-  # Header with decorative circuit lines, like the reference.
-  rect(18,16,1182,100,"#181a21","#4c4f60",17)
-  line([(46,33),(75,33),(83,41),(83,61),(46,61),(38,53),(38,41),(46,33)],"#d8bcf0",3)
-  line([(53,68),(70,68)],"#d8bcf0",3)
-  text(100,43,"Kalley Remote PC",31,"#f5f3fb","w",True)
-  text(102,76,"C O N T R O L   R E M O T O   /   G O O G L E   T V",12,"#bfc5d1")
-  line([(19,90),(54,108),(119,108),(133,116),(270,116)],"#8cdce8",2)
-  line([(800,99),(849,99),(867,84),(890,84)],"#b7a1d3",2)
-  button(912,30,1040,75,"Cambiar fondo",action=self.choose_wallpaper)
-  button(1050,30,1165,75,"Configurar",action=self.show_settings)
-  # Left connection and device panels.
-  rect(22,132,278,220,"#18252b","#7bdce4",15)
-  text(72,154,"Conexión",17,"#f0f4fa",bold=True)
-  self.dot=c.create_oval(*xy(42,149,56,163),fill="#ef7183",outline="",tags="status")
-  self.state_item=c.create_text(*pos(72,187),text="Sin conexión",anchor="w",fill="#a9c3ce",font=("Segoe UI",max(9,round(13*self.scale))),tags="status")
-  rect(22,236,278,390,"#1a1d24","#696d7a",15)
-  text(42,260,"▣  Dispositivo",17,bold=True);line([(42,283),(255,283)])
-  text(42,303,"Google TV",14,"#c3c6d3");text(42,329,"IP",12,"#a0a6b8")
-  self.ip_item=c.create_text(*pos(42,352),text=self.ip.get() or "Sin configurar",anchor="w",fill="#e2e9f6",font=("Segoe UI",max(8,round(13*self.scale))),tags="status")
-  text(42,374,"Revisión cada 10 s",11,"#8bd8df")
-  rect(22,406,278,594,"#1a1d24","#696d7a",15)
-  text(42,430,"Accesos rápidos",16,bold=True)
-  button(42,454,258,490,"Entradas",key="Entradas")
-  button(42,501,258,537,"Ajustes TV",key="Ajustes")
-  button(42,548,258,578,"Play / pausa",key="Play/Pausa")
-  # Main remote: a real circular directional pad, no opaque square behind it.
-  button(354,240,421,300,"⏻",key="Encender",accent=True)
-  button(433,240,500,300,"⌂",key="Inicio")
-  button(512,240,579,300,"↶",key="Atrás")
-  cx,cy,r=590,444,131
-  self.dial_geometry=(cx,cy,r)
-  picture(dial(max(8,round(2*r*self.scale))),cx-r,cy-r,"dial")
-  for key in ("Arriba","Izquierda","Abajo","Derecha","OK"):
-   tag="action"+str(len(self.actions));self.actions[tag]=(None,key);self.dial_tags[key]=tag
-  # Geometric chevrons remain crisp and use no emoji font.
-  for key,pts in [
-      ("Arriba",[(cx-12,cy-93),(cx,cy-105),(cx+12,cy-93)]),
-      ("Izquierda",[(cx-93,cy-12),(cx-105,cy),(cx-93,cy+12)]),
-      ("Abajo",[(cx-12,cy+93),(cx,cy+105),(cx+12,cy+93)]),
-      ("Derecha",[(cx+93,cy-12),(cx+105,cy),(cx+93,cy+12)])]:
-   line(pts,"#f7f9ff",4,self.dial_tags[key])
-  text(cx,cy,"OK",27,"#f5fbff","center",True,self.dial_tags["OK"])
-  button(344,387,451,435,"Menú",key="Ajustes")
-  button(344,451,451,499,"Inicio",key="Inicio")
-  button(729,387,850,435,"Backspace",key="Atrás")
-  button(729,451,850,499,"Enter",key="OK",accent=True)
-  # Right volume panel; only real commands, no invented slider level.
-  rect(882,329,1178,488,"#1a2027","#707a87",15)
-  text(904,355,"Volumen",20,bold=True);line([(905,380),(1120,380),(1137,367),(1155,367)],"#6f8c9d")
-  button(903,399,976,453,"−",key="Vol -")
-  button(985,399,1071,453,"Mute",key="Silencio")
-  button(1080,399,1157,453,"+",key="Vol +",accent=True)
-  text(1030,470,"Control directo del televisor",12,"#a9b6c8","center")
-  # Footer only: no text-entry bar.
-  rect(18,632,1182,686,"#181b23","#4f5665",13)
-  text(40,650,"Flechas · Enter · Backspace · Home · + / −",13,"#d3e6eb")
-  self.log_item=c.create_text(*pos(40,670),text="",anchor="w",fill="#a9b4c6",font=("Segoe UI",max(8,round(10*self.scale))))
-  text(1160,658,"GOOGLE TV  /  LAN",12,"#8adce4","e",True)
-  line([(18,620),(180,620),(202,609),(250,609)],"#a697be",2)
-  line([(953,610),(1084,610),(1100,600),(1182,600)],"#83cad7",2)
+  rect(12,12,1188,62,r=12)
+  text(28,37,"Kalley Remote PC",25,"#eeeeee","w",True)
+  button(925,18,1050,56,"Cambiar fondo",action=self.choose_wallpaper)
+  button(1060,18,1180,56,"Configurar",action=self.show_settings)
+  rect(18,78,340,162,r=12)
+  text(30,92,"Reporte",14,bold=True)
+  text(245,92,"Conexión",12)
+  self.dot=c.create_text(*pos(320,92),text="✗",fill="#ef4444",font=("Segoe UI Symbol",14,"bold"))
+  self.state_item=c.create_text(*pos(30,119),text="",anchor="w",fill="#eeeeee",font=("Segoe UI",max(9,round(12*self.scale))))
+  self.log_item=c.create_text(*pos(30,141),text="",anchor="w",fill="#dddddd",font=("Segoe UI",max(9,round(12*self.scale))))
+  self.ip_item=c.create_text(*pos(0,0),state="hidden")
+  self.dial_geometry=(0,0,-1)
+  rows=[[("⏻","Encender"),("⌂","Inicio"),("↶","Atrás")],[None,("▲","Arriba"),None],[("◀","Izquierda"),("●","OK"),("▶","Derecha")],[None,("▼","Abajo"),None],[("−","Vol -"),("Mute","Silencio"),("+","Vol +")],[("⏯","Play/Pausa"),("▣","Entradas"),("⚙","Ajustes")]]
+  for i,row in enumerate(rows):
+   for j,item in enumerate(row):
+    if item:
+     label,key=item;x=490+j*74;y=365+i*48
+     button(x,y,x+66,y+40,label,key=key)
+  rect(475,658,725,686,r=8)
+  text(600,672,"Flechas · Enter · Backspace · Home · + / −",11,"#eeeeee","center")
   self.refresh_status()
  def action_at(self,event):
   if not hasattr(self,"dial_geometry"):return None
@@ -260,10 +227,10 @@ class App:
   self.stage.delete("hover");self.hover_tag=tag
   if tag in self.button_bounds:
    x,y,x2,y2=self.button_bounds[tag]
-   self.stage.create_rectangle(*self.xy(x+4,y+4,x2-4,y2-4),outline="#9cf1f6",width=1,tags="hover")
+   self.stage.create_rectangle(*self.xy(x+4,y+4,x2-4,y2-4),outline="#cccccc",width=1,tags="hover")
   elif tag in self.dial_tags.values():
    cx,cy,r=self.dial_geometry
-   self.stage.create_oval(*self.xy(cx-r+3,cy-r+3,cx+r-3,cy+r-3),outline="#9cf1f6",width=1,tags="hover")
+   self.stage.create_oval(*self.xy(cx-r+3,cy-r+3,cx+r-3,cy+r-3),outline="#cccccc",width=1,tags="hover")
  def clear_hover(self,event=None):
   self.stage.delete("hover");self.hover_tag=None;self.stage.configure(cursor="")
  def canvas_press(self,event):
@@ -271,7 +238,9 @@ class App:
   tag=self.action_at(event)
   if not tag:return
   fn,key=self.actions[tag]
-  if key:
+  if key=="Entradas":
+   self.remote.run(self.remote.key(key,"SHORT"))
+  elif key:
    self.mouse_key="mouse:"+key;self.press(key,self.mouse_key)
   elif fn:fn()
  def canvas_release(self,event):
@@ -280,10 +249,9 @@ class App:
  def refresh_status(self):
   if not hasattr(self,"state_item"):return
   ready=self.remote.ready
-  self.stage.itemconfigure(self.dot,fill="#70f0d7" if ready else "#ef7183")
-  self.stage.itemconfigure(self.state_item,text="Conectado" if ready else "Sin conexión")
-  self.stage.itemconfigure(self.ip_item,text=self.ip.get() or "Sin configurar")
-  self.stage.itemconfigure(self.log_item,text=self.lines[-1] if self.lines else "")
+  self.stage.itemconfigure(self.dot,text="✓" if ready else "✗",fill="#22c55e" if ready else "#ef4444")
+  self.stage.itemconfigure(self.state_item,text=self.lines[-2][:43] if len(self.lines)>1 else "")
+  self.stage.itemconfigure(self.log_item,text=self.lines[-1][:43] if self.lines else "")
  def auto_connect(self):
   try:host=str(ipaddress.ip_address(self.ip.get().strip()))
   except ValueError:self.status.set("IP guardada inválida: usa Configurar TV");return
@@ -326,8 +294,8 @@ class App:
   special=name in ("OK","Vincular","Confirmar")
   def paint(hover=False):
    canvas.delete("all")
-   fill="#30464d" if special or hover else PANEL
-   outline=PINK if not hover else "#83dce5"
+   fill="#444444" if special or hover else PANEL
+   outline=PINK if not hover else "#bbbbbb"
    r=radius;w=width;h=height
    # Esquinas redondeadas reales con contorno y fondo
    for x,y in ((r,r),(w-r,r),(r,h-r),(w-r,h-r)):
@@ -392,7 +360,7 @@ class App:
  def poll(self):
   while not self.events.empty():
    msg=" ".join(str(self.events.get_nowait()).split())
-   self.lines=(self.lines+[msg[:65]])[-2:]
+   if not self.lines or self.lines[-1]!=msg[:65]:self.lines=(self.lines+[msg[:65]])[-2:]
    self.status.set("\n".join(self.lines))
   ready=self.remote.ready
   self.connection.set("✓" if ready else "✗")
