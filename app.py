@@ -260,8 +260,12 @@ class App:
   base=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parent))
   icon=base/"kalley.ico"
   if icon.is_file():
-   try:window.iconbitmap(str(icon))
-   except tk.TclError:pass
+   try:
+    if sys.platform == "win32":window.iconbitmap(str(icon))
+    else:
+     with Image.open(icon) as im:window._kalley_icon=ImageTk.PhotoImage(im.convert("RGBA"),master=window)
+     window.iconphoto(True,window._kalley_icon)
+   except (tk.TclError,OSError,ValueError):pass
  def show_settings(self):
   if hasattr(self,"settings_window") and self.settings_window.winfo_exists():
    self.settings_window.lift();self.settings_window.focus_force();return
