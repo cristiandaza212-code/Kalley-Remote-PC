@@ -18,3 +18,22 @@ Control circular con flechas y OK, paneles de conexión, dispositivo y volumen, 
 
 ## Acabado visual
 Los paneles se dibujan con Pillow usando transparencias, degradados y antialiasing. El fondo permanece local, sin redistribuir la imagen. El control circular detecta cada dirección por geometría; conserva las pulsaciones sostenidas y los atajos originales.
+
+## Ubuntu / Linux (64 bits)
+
+En [GitHub Releases](https://github.com/cristiandaza212-code/Kalley-Remote-PC/releases) descarga `KalleyRemotePC.AppImage` cuando esté disponible. No requiere Wine ni una instalación de Python.
+
+Desde la terminal en la carpeta de descarga:
+
+```bash
+chmod +x KalleyRemotePC.AppImage
+./KalleyRemotePC.AppImage
+```
+
+Si el sistema no puede montar AppImages mediante FUSE, usa:
+
+```bash
+./KalleyRemotePC.AppImage --appimage-extract-and-run
+```
+
+La versión Linux conserva el diseño y el protocolo de conexión de Windows. La configuración se guarda normalmente en `~/KalleyRemotePC`; puedes volver a vincular tu TV si es necesario. El flujo de compilación comprueba el arranque gráfico en Ubuntu, pero la conexión con un televisor físico y la integración del icono en GNOME requieren pruebas reales. Para añadirlo al menú de aplicaciones, se necesita integración adicional del AppImage.
