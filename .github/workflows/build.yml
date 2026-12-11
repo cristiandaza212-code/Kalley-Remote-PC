@@ -40,3 +40,79 @@ jobs:
         run: |
           $tag = "v1.0.${{ github.run_number }}"
           gh release create $tag dist/KalleyRemotePC.exe dist/KalleyRemotePC-CodigoFuente.zip --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Kalley Remote PC $tag" --notes "Windows 11: descarga KalleyRemotePC.exe. Paneles de cristal, control circular con iluminacion, fondo personalizable y modo ventana. El ZIP contiene el codigo fuente."
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Instalar dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libtk8.6 libtcl8.6 libx11-6 desktop-file-utils squashfs-tools
+          python -m pip install -r requirements.txt
+      - name: Verificar sintaxis y pruebas
+        run: |
+          python -m py_compile app.py skin.py
+          xvfb-run -a python -m unittest discover -s tests -v
+      - name: Compilar aplicación Linux
+        run: |
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name KalleyRemotePC --add-data "kalley.ico:." --collect-all androidtvremote2 app.py
+      - name: Crear AppImage
+        shell: bash
+        run: |
+          mkdir -p AppDir/usr/bin
+          cp -a dist/KalleyRemotePC/. AppDir/usr/bin/
+          python -c 'from PIL import Image; Image.open("kalley.ico").convert("RGBA").resize((256,256)).save("AppDir/kalley.png")'
+          cp AppDir/kalley.png AppDir/.DirIcon
+          cat > AppDir/AppRun <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/KalleyRemotePC" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          cat > AppDir/kalley.desktop <<'EOF'
+          [Desktop Entry]
+          Name=Kalley Remote PC
+          Exec=KalleyRemotePC
+          Icon=kalley
+          Type=Application
+          Categories=Utility;
+          Terminal=false
+          EOF
+          desktop-file-validate AppDir/kalley.desktop
+          curl --fail --location --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o appimagetool.AppImage
+          chmod +x appimagetool.AppImage
+          ./appimagetool.AppImage --appimage-extract
+          ARCH=x86_64 ./squashfs-root/AppRun AppDir dist/KalleyRemotePC.AppImage
+          chmod +x dist/KalleyRemotePC.AppImage
+      - name: Probar arranque gráfico del AppImage
+        shell: bash
+        run: |
+          set +e
+          HOME="$(mktemp -d)" xvfb-run -a timeout 15s ./dist/KalleyRemotePC.AppImage --appimage-extract-and-run > smoke.log 2>&1
+          result=$?
+          set -e
+          cat smoke.log
+          test "$result" -eq 124
+          if grep -E 'Traceback|TclError|Error loading Python lib' smoke.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KalleyRemotePC-Linux
+          path: dist/KalleyRemotePC.AppImage
+          if-no-files-found: error
+  publish-linux:
+    runs-on: ubuntu-22.04
+    needs: [build, linux]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: KalleyRemotePC-Linux
+          path: dist
+      - name: Publicar AppImage en la misma versión
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "v1.0.${{ github.run_number }}" dist/KalleyRemotePC.AppImage --repo "${{ github.repository }}" --clobber
