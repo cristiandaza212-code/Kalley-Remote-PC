@@ -23,7 +23,7 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "kalley.ico")) { throw "Falta kalley.ico: se cancela la compilacion para evitar perder el icono" }
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KalleyRemotePC --icon kalley.ico --add-data "kalley.ico;." --collect-all androidtvremote2 app.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KalleyRemotePC --icon kalley.ico --add-data "kalley.ico;." --collect-all androidtvremote2 --hidden-import PIL._tkinter_finder --hidden-import PIL._imagingtk app.py
       - uses: actions/upload-artifact@v4
         with:
           name: KalleyRemotePC-Windows
@@ -33,13 +33,11 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -Path app.py,skin.py,requirements.txt,README.md,kalley.ico -DestinationPath dist/KalleyRemotePC-CodigoFuente.zip -Force
-      - name: Publicar version en GitHub Releases
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = "v1.0.${{ github.run_number }}"
-          gh release create $tag dist/KalleyRemotePC.exe dist/KalleyRemotePC-CodigoFuente.zip --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "Kalley Remote PC $tag" --notes "Windows 11: descarga KalleyRemotePC.exe. Paneles de cristal, control circular con iluminacion, fondo personalizable y modo ventana. El ZIP contiene el codigo fuente."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KalleyRemotePC-Source
+          path: dist/KalleyRemotePC-CodigoFuente.zip
+          if-no-files-found: error
 
   linux:
     runs-on: ubuntu-22.04
@@ -59,7 +57,7 @@ jobs:
           xvfb-run -a python -m unittest discover -s tests -v
       - name: Compilar aplicación Linux
         run: |
-          python -m PyInstaller --noconfirm --clean --onedir --windowed --name KalleyRemotePC --add-data "kalley.ico:." --collect-all androidtvremote2 app.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name KalleyRemotePC --add-data "kalley.ico:." --collect-all androidtvremote2 --hidden-import PIL._tkinter_finder --hidden-import PIL._imagingtk app.py
       - name: Crear AppImage
         shell: bash
         run: |
@@ -103,16 +101,27 @@ jobs:
           name: KalleyRemotePC-Linux
           path: dist/KalleyRemotePC.AppImage
           if-no-files-found: error
-  publish-linux:
+  publish:
     runs-on: ubuntu-22.04
     needs: [build, linux]
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: KalleyRemotePC-Linux
+          pattern: KalleyRemotePC-*
+          merge-multiple: true
           path: dist
-      - name: Publicar AppImage en la misma versión
+      - name: Publicar Windows y Linux
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "v1.0.${{ github.run_number }}" dist/KalleyRemotePC.AppImage --repo "${{ github.repository }}" --clobber
+          set -euo pipefail
+          tag="v1.0.${{ github.run_number }}"
+          for attempt in 1 2 3; do
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$tag" dist/KalleyRemotePC.exe dist/KalleyRemotePC-CodigoFuente.zip dist/KalleyRemotePC.AppImage --repo "$GITHUB_REPOSITORY" --clobber && exit 0
+            else
+              gh release create "$tag" dist/KalleyRemotePC.exe dist/KalleyRemotePC-CodigoFuente.zip dist/KalleyRemotePC.AppImage --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kalley Remote PC $tag" --notes "Windows: EXE portable. Linux x86_64 (Fedora, Ubuntu): AppImage. Incluye codigo fuente." && exit 0
+            fi
+            sleep 10
+          done
+          exit 1
