@@ -249,7 +249,7 @@ class App:
     if item:
      label,key=item;x=490+j*74;y=365+i*48
      button(x,y,x+66,y+40,label,key=key)
-  self.voice_button_tag,self.voice_button_label=button(730,365,890,405,"🎙 Micrófono",action=self.toggle_voice)
+  self.voice_button_tag,self.voice_button_label=button(730,365,890,405,"🎙",action=self.toggle_voice)
   rect(475,658,725,686,r=8)
   text(600,672,"Flechas · Enter · Backspace · Home · + / −",11,"#eeeeee","center")
   self.refresh_status()
@@ -417,7 +417,7 @@ class App:
   ready=self.remote.ready
   self.connection.set("✓" if ready else "✗")
   if hasattr(self,"voice_button_label"):
-   self.stage.itemconfigure(self.voice_button_label,text="■ Detener" if self.remote.voice_active or self.remote.voice_starting else "🎙 Micrófono")
+   self.stage.itemconfigure(self.voice_button_label,text="🎙")
   self.refresh_status()
   self.root.after(30,self.poll)
 if __name__=="__main__":
