@@ -2,7 +2,7 @@ import asyncio, ipaddress, json, os, queue, threading, sys, tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk, filedialog
 from PIL import Image, ImageTk, ImageOps, ImageEnhance, ImageFilter, ImageDraw
-import math
+import math, array, time
 import pyaudio
 from skin import glass, dial
 from androidtvremote2 import AndroidTVRemote
@@ -32,7 +32,7 @@ BG="#151515"; PANEL="#292929"; CYAN="#eeeeee"; PINK="#888888"
 KEYS={"Arriba":"KEYCODE_DPAD_UP","Abajo":"KEYCODE_DPAD_DOWN","Izquierda":"KEYCODE_DPAD_LEFT","Derecha":"KEYCODE_DPAD_RIGHT","OK":"KEYCODE_DPAD_CENTER","Inicio":"KEYCODE_HOME","Atrás":"KEYCODE_BACK","Vol +":"KEYCODE_VOLUME_UP","Vol -":"KEYCODE_VOLUME_DOWN","Silencio":"KEYCODE_VOLUME_MUTE","Encender":"KEYCODE_POWER","Play/Pausa":"KEYCODE_MEDIA_PLAY_PAUSE","Entradas":"KEYCODE_TV_INPUT","Ajustes":"KEYCODE_SETTINGS"}
 class Remote:
  def __init__(self,notify):
-  self.notify=notify;self.loop=asyncio.new_event_loop();self.tv=None;self.host=None;self.ready=False;self.held=set();self.voice_session=None;self.audio=None;self.audio_stream=None;self.voice_active=False;self.voice_starting=False
+  self.notify=notify;self.loop=asyncio.new_event_loop();self.tv=None;self.host=None;self.ready=False;self.held=set();self.voice_session=None;self.audio=None;self.audio_stream=None;self.voice_active=False;self.voice_starting=False;self.voice_detected=False
   threading.Thread(target=self.loop.run_forever,daemon=True).start()
  def run(self,coro):
   future=asyncio.run_coroutine_threadsafe(coro,self.loop)
@@ -122,14 +122,28 @@ class Remote:
     self.notify("La TV no admite comandos de voz en esta conexión");return
    session_id=await self.tv.start_voice()
    self.voice_session=session_id
+   self.voice_detected=False
    self.audio=pyaudio.PyAudio()
    def audio_callback(in_data,frame_count,time_info,status):
     if in_data:
+     # Detecta voz por nivel RMS del audio PCM16 capturado.
+     try:
+      samples=array.array("h",in_data)
+      if samples:
+       rms=math.sqrt(sum(sample*sample for sample in samples)/len(samples))
+       if rms>=450:self.voice_detected=True
+     except (ValueError,TypeError,ZeroDivisionError):pass
      self.loop.call_soon_threadsafe(self.tv.send_voice_chunk,in_data,session_id)
     return (None,pyaudio.paContinue)
    self.audio_stream=self.audio.open(format=pyaudio.paInt16,channels=1,rate=8000,input=True,frames_per_buffer=4096,stream_callback=audio_callback)
    self.voice_active=True
    self.notify("Micrófono activo: habla con Google Assistant")
+   async def check_voice():
+    await asyncio.sleep(5)
+    if self.voice_active and self.voice_session==session_id and not self.voice_detected:
+     self.notify("Voz no detectada en 5 segundos; micrófono apagado")
+     await self.stop_voice(notify=False)
+   asyncio.create_task(check_voice())
   except Exception as e:
    await self.stop_voice(notify=False)
    self.notify("No se pudo iniciar el micrófono: "+(str(e) or type(e).__name__))
