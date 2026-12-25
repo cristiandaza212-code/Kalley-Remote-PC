@@ -120,12 +120,12 @@ class Remote:
   try:
    if not self.tv.is_voice_enabled:
     self.notify("La TV no admite comandos de voz en esta conexión");return
-   session=await self.tv.start_voice()
-   self.voice_session=session
+   session_id=await self.tv.start_voice()
+   self.voice_session=session_id
    self.audio=pyaudio.PyAudio()
    def audio_callback(in_data,frame_count,time_info,status):
     if in_data:
-     self.loop.call_soon_threadsafe(session.send_chunk,in_data)
+     self.loop.call_soon_threadsafe(self.tv.send_voice_chunk,in_data,session_id)
     return (None,pyaudio.paContinue)
    self.audio_stream=self.audio.open(format=pyaudio.paInt16,channels=1,rate=8000,input=True,frames_per_buffer=4096,stream_callback=audio_callback)
    self.voice_active=True
@@ -148,8 +148,8 @@ class Remote:
     stream.close()
   finally:
    if audio:audio.terminate()
-   if session:
-    try:session.end()
+   if session is not None and self.tv:
+    try:self.tv.end_voice(session)
     except Exception:pass
   if notify:self.notify("Micrófono detenido")
 class App:
