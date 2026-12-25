@@ -1,6 +1,17 @@
 package com.cristiandaza.kalleyremote
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -45,6 +56,12 @@ private fun KalleyRemoteApp() {
     var ip by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var showPair by remember { mutableStateOf(false) }
+    var micActive by remember { mutableStateOf(false) }
+    var micJob by remember { mutableStateOf<Job?>(null) }
+    var micRecorder by remember { mutableStateOf<AudioRecord?>(null) }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scope.launch { beginVoiceCapture(client, { micActive = it }, { micJob = it }, { micRecorder = it }) }
+    }
 
     LaunchedEffect(status) {
         if (status is ConnectionStatus.NeedsPairing) {
@@ -130,8 +147,34 @@ private fun KalleyRemoteApp() {
                     ActionButton("Play/Pausa", Icons.Default.PlayArrow) { client.sendKey(RemoteKey.MEDIA_PLAY_PAUSE) }
                     ActionButton("Entrada TV", Icons.Default.Input) { client.sendKey(RemoteKey.TV_INPUT) }
                 }
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        if (micActive) {
+                            micJob?.cancel()
+                            micRecorder?.let { try { if (it.recordingState == AudioRecord.RECORDSTATE_RECORDING) it.stop() } catch (_: Exception) {} }
+                            micRecorder?.release()
+                            micRecorder = null
+                            micJob = null
+                            client.endVoice()
+                            micActive = false
+                        } else if (status is ConnectionStatus.Connected) {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                scope.launch { beginVoiceCapture(client, { micActive = it }, { micJob = it }, { micRecorder = it }) }
+                            } else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    enabled = status is ConnectionStatus.Connected,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (micActive) Color(0xFF9D536F) else Lavender, contentColor = Ink)
+                ) {
+                    Icon(if (micActive) Icons.Default.MicOff else Icons.Default.Mic, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (micActive) "Detener micrófono" else "Hablar con Google Assistant")
+                }
                 Spacer(Modifier.weight(1f))
                 Text("Teléfono y TV deben estar en la misma red Wi-Fi", color = Color.Gray, fontSize = 11.sp)
+                Text("El micrófono se activa solo al tocar el botón.", color = Color.Gray, fontSize = 10.sp)
             }
         }
     }
@@ -217,5 +260,64 @@ private fun ActionButton(
         Icon(icon, null, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(4.dp))
         Text(label, fontSize = 11.sp)
+    }
+}
+
+
+private suspend fun beginVoiceCapture(
+    client: AndroidTvRemoteV2Client,
+    setActive: (Boolean) -> Unit,
+    setJob: (Job?) -> Unit,
+    setRecorder: (AudioRecord?) -> Unit
+) {
+    if (client.status.value !is ConnectionStatus.Connected) return
+    val session = client.startVoice() ?: return
+    val minBuffer = AudioRecord.getMinBufferSize(
+        8000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+    )
+    if (minBuffer <= 0) {
+        client.endVoice()
+        return
+    }
+    val recorder = AudioRecord(
+        MediaRecorder.AudioSource.VOICE_RECOGNITION,
+        8000,
+        AudioFormat.CHANNEL_IN_MONO,
+        AudioFormat.ENCODING_PCM_16BIT,
+        maxOf(minBuffer, 40 * 1024)
+    )
+    if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+        recorder.release()
+        client.endVoice()
+        return
+    }
+    try {
+        recorder.startRecording()
+        setRecorder(recorder)
+        setActive(true)
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.currentCoroutineContext()).launch(Dispatchers.IO) {
+            val chunk = ByteArray(20 * 1024)
+            try {
+                while (isActive && client.status.value is ConnectionStatus.Connected) {
+                    val count = recorder.read(chunk, 0, chunk.size, AudioRecord.READ_BLOCKING)
+                    if (count > 0) client.sendVoice(chunk, count)
+                    else if (count < 0) break
+                }
+            } finally {
+                try { if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop() } catch (_: Exception) {}
+                recorder.release()
+                client.endVoice()
+            }
+        }
+        setJob(job)
+        job.invokeOnCompletion {
+            setActive(false)
+            setRecorder(null)
+            setJob(null)
+        }
+    } catch (_: Exception) {
+        try { recorder.release() } catch (_: Exception) {}
+        client.endVoice()
+        setActive(false)
     }
 }
