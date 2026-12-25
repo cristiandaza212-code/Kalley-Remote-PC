@@ -3,6 +3,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk, filedialog
 from PIL import Image, ImageTk, ImageOps, ImageEnhance, ImageFilter, ImageDraw
 import math
+import pyaudio
 from skin import glass, dial
 from androidtvremote2 import AndroidTVRemote
 
@@ -31,7 +32,7 @@ BG="#151515"; PANEL="#292929"; CYAN="#eeeeee"; PINK="#888888"
 KEYS={"Arriba":"KEYCODE_DPAD_UP","Abajo":"KEYCODE_DPAD_DOWN","Izquierda":"KEYCODE_DPAD_LEFT","Derecha":"KEYCODE_DPAD_RIGHT","OK":"KEYCODE_DPAD_CENTER","Inicio":"KEYCODE_HOME","Atrás":"KEYCODE_BACK","Vol +":"KEYCODE_VOLUME_UP","Vol -":"KEYCODE_VOLUME_DOWN","Silencio":"KEYCODE_VOLUME_MUTE","Encender":"KEYCODE_POWER","Play/Pausa":"KEYCODE_MEDIA_PLAY_PAUSE","Entradas":"KEYCODE_TV_INPUT","Ajustes":"KEYCODE_SETTINGS"}
 class Remote:
  def __init__(self,notify):
-  self.notify=notify;self.loop=asyncio.new_event_loop();self.tv=None;self.host=None;self.ready=False;self.held=set()
+  self.notify=notify;self.loop=asyncio.new_event_loop();self.tv=None;self.host=None;self.ready=False;self.held=set();self.voice_session=None;self.audio=None;self.audio_stream=None;self.voice_active=False;self.voice_starting=False
   threading.Thread(target=self.loop.run_forever,daemon=True).start()
  def run(self,coro):
   future=asyncio.run_coroutine_threadsafe(coro,self.loop)
@@ -48,7 +49,7 @@ class Remote:
    self.stop_watch()
    if self.tv:self.tv.disconnect()
    self.ready=False;self.held.clear()
-   self.tv=AndroidTVRemote("Kalley Remote PC",str(ROOT/"cert.pem"),str(ROOT/"key.pem"),host,enable_ime=True);self.host=host
+   self.tv=AndroidTVRemote("Kalley Remote PC",str(ROOT/"cert.pem"),str(ROOT/"key.pem"),host,enable_ime=True,enable_voice=True);self.host=host
    await self.tv.async_generate_cert_if_missing()
  async def pair(self,host):
   self.stop_watch();self.ready=False;self.held.clear()
@@ -111,6 +112,46 @@ class Remote:
    self.tv.send_key_command("KEYCODE_"+ch)
   else:
    await self.type_text(ch)
+ async def start_voice(self):
+  if not self.ready or not self.tv:
+   self.notify("Primero conecta la TV");return
+  if self.voice_active or self.voice_starting:return
+  self.voice_starting=True
+  try:
+   if not self.tv.is_voice_enabled:
+    self.notify("La TV no admite comandos de voz en esta conexión");return
+   session=await self.tv.start_voice()
+   self.voice_session=session
+   self.audio=pyaudio.PyAudio()
+   def audio_callback(in_data,frame_count,time_info,status):
+    if in_data:
+     self.loop.call_soon_threadsafe(session.send_chunk,in_data)
+    return (None,pyaudio.paContinue)
+   self.audio_stream=self.audio.open(format=pyaudio.paInt16,channels=1,rate=8000,input=True,frames_per_buffer=4096,stream_callback=audio_callback)
+   self.voice_active=True
+   self.notify("Micrófono activo: habla con Google Assistant")
+  except Exception as e:
+   await self.stop_voice(notify=False)
+   self.notify("No se pudo iniciar el micrófono: "+(str(e) or type(e).__name__))
+  finally:
+   self.voice_starting=False
+ async def stop_voice(self,notify=True):
+  stream=self.audio_stream;self.audio_stream=None
+  audio=self.audio;self.audio=None
+  session=self.voice_session;self.voice_session=None
+  self.voice_active=False
+  try:
+   if stream:
+    try:
+     if stream.is_active():stream.stop_stream()
+    except Exception:pass
+    stream.close()
+  finally:
+   if audio:audio.terminate()
+   if session:
+    try:session.end()
+    except Exception:pass
+  if notify:self.notify("Micrófono detenido")
 class App:
  def __init__(self):
   self.root=tk.Tk();self.set_window_icon(self.root);self.root.title("Kalley Remote PC");self.root.geometry("440x680");self.root.configure(bg=BG)
@@ -166,7 +207,7 @@ class App:
   def xy(x,y,x2,y2):return (*pos(x,y),*pos(x2,y2))
   self.xy=xy
   def text(x,y,value,size=15,color="#e9edf4",anchor="w",bold=False,tag=()):
-   c.create_text(*pos(x,y),text=value,fill=color,anchor=anchor,font=("Segoe UI",-max(10,round(size*self.scale)),"bold" if bold else "normal"),tags=tag)
+   return c.create_text(*pos(x,y),text=value,fill=color,anchor=anchor,font=("Segoe UI",-max(10,round(size*self.scale)),"bold" if bold else "normal"),tags=tag)
   self.draw_text=text
   def line(points,color="#47505d",width=1,tag=()):
    c.create_line(*[v for x,y in points for v in pos(x,y)],fill=color,width=max(1,round(width*self.scale)),tags=tag)
@@ -188,7 +229,8 @@ class App:
    tag="action"+str(len(self.actions));self.actions[tag]=(action,key)
    self.button_bounds[tag]=(x,y,x2,y2)
    rect(x,y,x2,y2,"#29333c" if accent else "#22252e","#8be8f0" if accent else "#656978",12,tag)
-   text((x+x2)/2,(y+y2)/2,label,16 if len(label)>4 else 23,"#f5f6fb","center",True,tag)
+   label_id=text((x+x2)/2,(y+y2)/2,label,16 if len(label)>4 else 23,"#f5f6fb","center",True,tag)
+   return tag,label_id
   rect(12,12,1188,62,r=12)
   text(28,37,"Kalley Remote PC",25,"#eeeeee","w",True)
   button(925,18,1050,56,"Cambiar fondo",action=self.choose_wallpaper)
@@ -207,6 +249,7 @@ class App:
     if item:
      label,key=item;x=490+j*74;y=365+i*48
      button(x,y,x+66,y+40,label,key=key)
+  self.voice_button_tag,self.voice_button_label=button(730,365,890,405,"🎙 Micrófono",action=self.toggle_voice)
   rect(475,658,725,686,r=8)
   text(600,672,"Flechas · Enter · Backspace · Home · + / −",11,"#eeeeee","center")
   self.refresh_status()
@@ -266,6 +309,11 @@ class App:
      with Image.open(icon) as im:window._kalley_icon=ImageTk.PhotoImage(im.convert("RGBA"),master=window)
      window.iconphoto(True,window._kalley_icon)
    except (tk.TclError,OSError,ValueError):pass
+ def toggle_voice(self):
+  if self.remote.voice_active or self.remote.voice_starting:
+   self.remote.run(self.remote.stop_voice())
+  else:
+   self.remote.run(self.remote.start_voice())
  def show_settings(self):
   if hasattr(self,"settings_window") and self.settings_window.winfo_exists():
    self.settings_window.lift();self.settings_window.focus_force();return
@@ -368,6 +416,8 @@ class App:
    self.status.set("\n".join(self.lines))
   ready=self.remote.ready
   self.connection.set("✓" if ready else "✗")
+  if hasattr(self,"voice_button_label"):
+   self.stage.itemconfigure(self.voice_button_label,text="■ Detener" if self.remote.voice_active or self.remote.voice_starting else "🎙 Micrófono")
   self.refresh_status()
   self.root.after(30,self.poll)
 if __name__=="__main__":
