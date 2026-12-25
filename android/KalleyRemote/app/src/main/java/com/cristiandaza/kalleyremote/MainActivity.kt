@@ -3,7 +3,6 @@ package com.cristiandaza.kalleyremote
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,10 +14,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.cristiandaza.kalleyremote.protocol.AndroidTvRemoteV2Client
+import com.cristiandaza.kalleyremote.protocol.ConnectionStatus
+import com.cristiandaza.kalleyremote.protocol.RemoteKey
+import kotlinx.coroutines.launch
 
 private val Ink = Color(0xFF11121A)
 private val Panel = Color(0xFF202231)
@@ -34,17 +38,29 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun KalleyRemoteApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val client = remember { AndroidTvRemoteV2Client(context.applicationContext, scope) }
+    val status by client.status.collectAsState()
     var ip by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Sin conectar") }
+    var pin by remember { mutableStateOf("") }
     var showPair by remember { mutableStateOf(false) }
+
+    LaunchedEffect(status) {
+        if (status is ConnectionStatus.NeedsPairing) {
+            pin = ""
+            showPair = true
+        } else if (status is ConnectionStatus.Connected) {
+            showPair = false
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Pink, secondary = Lavender, background = Ink, surface = Panel
     )) {
         Surface(Modifier.fillMaxSize(), color = Ink) {
             Column(
-                Modifier.fillMaxSize().padding(22.dp),
+                Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -53,54 +69,113 @@ private fun KalleyRemoteApp() {
                     Text("KalleyRemote", fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 Text("Control para Google TV", color = Lavender, fontSize = 13.sp)
-                Spacer(Modifier.height(22.dp))
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(22.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Spacer(Modifier.height(18.dp))
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Panel),
+                    shape = RoundedCornerShape(22.dp)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(15.dp)) {
                         Text("Conectar a tu TV", color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
-                            value = ip, onValueChange = { ip = it },
+                            value = ip,
+                            onValueChange = { ip = it.trim() },
                             label = { Text("Dirección IP de la TV") },
                             placeholder = { Text("192.168.1.100") },
-                            singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         Button(
-                            onClick = { status = if (ip.isBlank()) "Escribe la IP de tu TV" else "Interfaz lista; conexión pendiente de implementar" },
+                            onClick = {
+                                if (ip.isNotBlank()) scope.launch { client.connect(ip.trim()) }
+                            },
                             modifier = Modifier.fillMaxWidth()
-                        ) { Icon(Icons.Default.Wifi, null); Spacer(Modifier.width(8.dp)); Text("Conectar") }
-                        Text(status, color = Lavender, fontSize = 12.sp)
+                        ) {
+                            Icon(Icons.Default.Wifi, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Conectar")
+                        }
+                        Text(statusText(status), color = statusColor(status), fontSize = 12.sp)
                     }
                 }
-                Spacer(Modifier.height(20.dp))
-                Text("CONTROL", color = Lavender, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                Dpad(
-                    onUp = { status = "Control: arriba (protocolo pendiente)" },
-                    onDown = { status = "Control: abajo (protocolo pendiente)" },
-                    onLeft = { status = "Control: izquierda (protocolo pendiente)" },
-                    onRight = { status = "Control: derecha (protocolo pendiente)" },
-                    onOk = { status = "Control: OK (protocolo pendiente)" }
-                )
+
                 Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ActionButton("Atrás", Icons.Default.ArrowBack) { status = "Atrás (protocolo pendiente)" }
-                    ActionButton("Inicio", Icons.Default.Home) { status = "Inicio (protocolo pendiente)" }
-                    ActionButton("Menú", Icons.Default.Settings) { status = "Menú (protocolo pendiente)" }
+                Text("CONTROL", color = Lavender, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(10.dp))
+                Dpad(
+                    onUp = { client.sendKey(RemoteKey.DPAD_UP) },
+                    onDown = { client.sendKey(RemoteKey.DPAD_DOWN) },
+                    onLeft = { client.sendKey(RemoteKey.DPAD_LEFT) },
+                    onRight = { client.sendKey(RemoteKey.DPAD_RIGHT) },
+                    onOk = { client.sendKey(RemoteKey.DPAD_CENTER) }
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Atrás", Icons.Default.ArrowBack) { client.sendKey(RemoteKey.BACK) }
+                    ActionButton("Inicio", Icons.Default.Home) { client.sendKey(RemoteKey.HOME) }
+                    ActionButton("Menú", Icons.Default.Settings) { client.sendKey(RemoteKey.MENU) }
                 }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ActionButton("Vol −", Icons.Default.VolumeDown) { status = "Volumen − (protocolo pendiente)" }
-                    ActionButton("Silencio", Icons.Default.VolumeOff) { status = "Silencio (protocolo pendiente)" }
-                    ActionButton("Vol +", Icons.Default.VolumeUp) { status = "Volumen + (protocolo pendiente)" }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Vol −", Icons.Default.VolumeDown) { client.sendKey(RemoteKey.VOLUME_DOWN) }
+                    ActionButton("Silencio", Icons.Default.VolumeOff) { client.sendKey(RemoteKey.VOLUME_MUTE) }
+                    ActionButton("Vol +", Icons.Default.VolumeUp) { client.sendKey(RemoteKey.VOLUME_UP) }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Play/Pausa", Icons.Default.PlayArrow) { client.sendKey(RemoteKey.MEDIA_PLAY_PAUSE) }
+                    ActionButton("Entrada TV", Icons.Default.Input) { client.sendKey(RemoteKey.TV_INPUT) }
                 }
                 Spacer(Modifier.weight(1f))
-                Text("Versión inicial · Android 6.0+", color = Color.Gray, fontSize = 11.sp)
+                Text("Teléfono y TV deben estar en la misma red Wi-Fi", color = Color.Gray, fontSize = 11.sp)
             }
         }
     }
+
+    if (showPair) {
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("Emparejar con la TV") },
+            text = {
+                Column {
+                    Text("La TV debe mostrar un código de 6 caracteres. Escríbelo aquí para autorizar KalleyRemote.")
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = { value -> pin = value.uppercase().filter { it.isLetterOrDigit() }.take(6) },
+                        label = { Text("Código de la TV") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = pin.length == 6,
+                    onClick = { scope.launch { client.finishPairing(pin) } }
+                ) { Text("Emparejar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPair = false; client.disconnect() }) { Text("Cancelar") }
+            }
+        )
+    }
 }
+
+private fun statusText(status: ConnectionStatus): String = when (status) {
+    ConnectionStatus.Disconnected -> "Sin conectar"
+    is ConnectionStatus.Connecting -> status.message
+    is ConnectionStatus.NeedsPairing -> "Escribe el código que aparece en tu TV"
+    is ConnectionStatus.Connected -> "Conectado a la TV · ${status.host}"
+    is ConnectionStatus.Error -> status.message
+}
+
+private fun statusColor(status: ConnectionStatus): Color =
+    if (status is ConnectionStatus.Error) Color(0xFFFF9B9B) else Lavender
 
 @Composable
 private fun Dpad(
@@ -112,8 +187,10 @@ private fun Dpad(
         Row(verticalAlignment = Alignment.CenterVertically) {
             DpadButton(Icons.Default.KeyboardArrowLeft, onLeft)
             Button(
-                onClick = onOk, modifier = Modifier.size(82.dp),
-                shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = Pink, contentColor = Ink)
+                onClick = onOk,
+                modifier = Modifier.size(82.dp),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = Pink, contentColor = Ink)
             ) { Text("OK", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
             DpadButton(Icons.Default.KeyboardArrowRight, onRight)
         }
@@ -124,16 +201,21 @@ private fun Dpad(
 @Composable
 private fun DpadButton(icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
     FilledIconButton(
-        onClick = onClick, modifier = Modifier.size(58.dp),
+        onClick = onClick,
+        modifier = Modifier.size(58.dp),
         colors = IconButtonDefaults.filledIconButtonColors(containerColor = Panel, contentColor = Lavender)
     ) { Icon(icon, null, modifier = Modifier.size(32.dp)) }
 }
 
 @Composable
-private fun ActionButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
-        Icon(icon, null, modifier = Modifier.size(17.dp))
-        Spacer(Modifier.width(5.dp))
-        Text(label, fontSize = 12.sp)
+private fun ActionButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)) {
+        Icon(icon, null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, fontSize = 11.sp)
     }
 }
