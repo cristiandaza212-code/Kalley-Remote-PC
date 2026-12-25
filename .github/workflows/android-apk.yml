@@ -1,4 +1,5 @@
 name: Build KalleyRemote Android APK
+# Re-run build after packaging configuration fix
 
 on:
   workflow_dispatch:
