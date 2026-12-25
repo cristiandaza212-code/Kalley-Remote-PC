@@ -23,7 +23,7 @@ jobs:
         shell: pwsh
         run: |
           if (-not (Test-Path "kalley.ico")) { throw "Falta kalley.ico: se cancela la compilacion para evitar perder el icono" }
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KalleyRemotePC --icon kalley.ico --add-data "kalley.ico;." --collect-all androidtvremote2 --hidden-import PIL._tkinter_finder --hidden-import PIL._imagingtk app.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name KalleyRemotePC --icon kalley.ico --add-data "kalley.ico;." --collect-all androidtvremote2 --collect-all pyaudio --hidden-import PIL._tkinter_finder --hidden-import PIL._imagingtk app.py
       - uses: actions/upload-artifact@v4
         with:
           name: KalleyRemotePC-Windows
@@ -49,7 +49,7 @@ jobs:
       - name: Instalar dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libtk8.6 libtcl8.6 libx11-6 desktop-file-utils squashfs-tools
+          sudo apt-get install -y xvfb xauth libtk8.6 libtcl8.6 libx11-6 desktop-file-utils squashfs-tools portaudio19-dev
           python -m pip install -r requirements.txt
       - name: Verificar sintaxis y pruebas
         run: |
