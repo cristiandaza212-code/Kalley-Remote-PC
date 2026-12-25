@@ -249,7 +249,7 @@ class App:
     if item:
      label,key=item;x=490+j*74;y=365+i*48
      button(x,y,x+66,y+40,label,key=key)
-  self.voice_button_tag,self.voice_button_label=button(730,365,890,405,"🎙",action=self.toggle_voice)
+  self.voice_button_tag,self.voice_button_label=button(730,365,796,405,"🎙",action=self.toggle_voice)
   rect(475,658,725,686,r=8)
   text(600,672,"Flechas · Enter · Backspace · Home · + / −",11,"#eeeeee","center")
   self.refresh_status()
@@ -281,10 +281,10 @@ class App:
   tag=self.action_at(event)
   if not tag:return
   fn,key=self.actions[tag]
-  if key=="Entradas":
+  if key:
+   # Los botones de pantalla envían una pulsación corta; las teclas físicas
+   # conservan la repetición al mantenerlas presionadas.
    self.remote.run(self.remote.key(key,"SHORT"))
-  elif key:
-   self.mouse_key="mouse:"+key;self.press(key,self.mouse_key)
   elif fn:fn()
  def canvas_release(self,event):
   if self.mouse_key:
